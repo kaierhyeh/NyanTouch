@@ -20,7 +20,7 @@ use windows::Win32::Graphics::Gdi::{
     DIB_RGB_COLORS, HBITMAP, HDC,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::System::Threading::{CreateMutexW, INFINITE};
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
@@ -30,16 +30,17 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CallNextHookEx, CreateIconIndirect, CreatePopupMenu, CreateWindowExW,
     DefWindowProcW, DestroyIcon, DestroyMenu, DestroyWindow, DispatchMessageW, GetCursorInfo,
-    GetCursorPos, LoadCursorW, LoadIconW, PeekMessageW, PostQuitMessage, RegisterClassExW,
-    SetForegroundWindow, SetWindowPos, SetWindowsHookExW, ShowWindow, TrackPopupMenu,
-    UnhookWindowsHookEx, UpdateLayeredWindow, CS_HREDRAW, CS_VREDRAW, CURSORINFO, HHOOK, HICON,
-    HWND_TOPMOST, ICONINFO, IDC_APPSTARTING, IDC_WAIT, IDI_APPLICATION, KBDLLHOOKSTRUCT,
-    MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, MSLLHOOKSTRUCT, PM_REMOVE,
-    SWP_NOACTIVATE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_LEFTALIGN,
-    TPM_RIGHTBUTTON, ULW_ALPHA, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_COMMAND, WM_DESTROY, WM_KEYDOWN,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT,
-    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_USER, WNDCLASSEXW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
+    GetCursorPos, LoadCursorW, LoadIconW, MsgWaitForMultipleObjectsEx, PeekMessageW,
+    PostQuitMessage, RegisterClassExW, SetForegroundWindow, SetWindowPos, SetWindowsHookExW,
+    ShowWindow, TrackPopupMenu, UnhookWindowsHookEx, UpdateLayeredWindow, CS_HREDRAW, CS_VREDRAW,
+    CURSORINFO, HHOOK, HICON, HWND_TOPMOST, ICONINFO, IDC_APPSTARTING, IDC_WAIT, IDI_APPLICATION,
+    KBDLLHOOKSTRUCT, MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, MSLLHOOKSTRUCT,
+    MWMO_INPUTAVAILABLE, PM_REMOVE, QS_ALLINPUT, SWP_NOACTIVATE, SWP_NOSIZE, SW_HIDE,
+    SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RIGHTBUTTON, ULW_ALPHA, WH_KEYBOARD_LL,
+    WH_MOUSE_LL, WM_COMMAND, WM_DESTROY, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_USER,
+    WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
 };
 
 use crate::cat::{CatController, Coat, PawSide, SCALE_LARGE, SCALE_MEDIUM, SCALE_SMALL, SCALE_XL};
@@ -47,7 +48,7 @@ use crate::math::Vec2;
 use crate::render::{render_cat, render_cursor_dot, render_tray_icon, rgba_to_bgra};
 
 const CANVAS_SIZE: u32 = 320;
-const DOT_SIZE: u32 = 22;
+const DOT_SIZE: u32 = 24;
 const WM_TRAY: u32 = WM_USER + 1;
 
 const VK_VOLUME_MUTE: u32 = 0xAD;
@@ -187,7 +188,7 @@ unsafe fn show_tray_menu(hwnd: HWND) {
     let chk = |cond: bool| if cond { MF_STRING | MF_CHECKED } else { MF_STRING | MF_UNCHECKED };
 
     let _ = AppendMenuW(menu, chk(paused), IDM_PAUSE, w!("暫停貓咪 (Pause)"));
-    let _ = AppendMenuW(menu, chk(show_dot), IDM_TOGGLE_DOT, w!("顯示游標地面微陰影"));
+    let _ = AppendMenuW(menu, chk(show_dot), IDM_TOGGLE_DOT, w!("顯示游標貼紙定位點"));
     let _ = AppendMenuW(menu, chk(manual_load), IDM_PREVIEW_LOAD, w!("常駐載入動畫 (Load)"));
     let _ = AppendMenuW(menu, chk(show_bones), IDM_TOGGLE_BONES, w!("顯示骨架 (Show bones)"));
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
@@ -458,7 +459,7 @@ fn main() {
         let _ = GetCursorPos(&mut init_pt);
 
         let mut dot_surface = LayeredSurface::new(DOT_SIZE);
-        let dot_pixmap = render_cursor_dot(DOT_SIZE);
+        let mut dot_pixmap = render_cursor_dot(DOT_SIZE, Coat::Black);
         dot_surface.present(
             dot_hwnd,
             &dot_pixmap,
@@ -479,7 +480,7 @@ fn main() {
             hIcon: tray_hicon,
             ..Default::default()
         };
-        let tip = "Rust Cat Cursor (左鍵設定 / 右鍵暫停與繼續)";
+        let tip = "Neko (左鍵設定 / 右鍵暫停與繼續)";
         for (i, ch) in tip.encode_utf16().enumerate() {
             if i + 1 < nid.szTip.len() {
                 nid.szTip[i] = ch;
@@ -487,10 +488,11 @@ fn main() {
         }
         let _ = Shell_NotifyIconW(NIM_ADD, &nid);
 
-        // Global Mouse + Volume-Key Hooks
-        let mouse_hook = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook_proc), hinst, 0)
-            .expect("Failed to install WH_MOUSE_LL hook");
-        let kbd_hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook_proc), hinst, 0).ok();
+        // Global Mouse + Volume-Key Hooks (unhooked completely whenever paused -> 0ms OS mouse lag!)
+        let mut mouse_hook: Option<HHOOK> =
+            SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook_proc), hinst, 0).ok();
+        let mut kbd_hook: Option<HHOOK> =
+            SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook_proc), hinst, 0).ok();
 
         // Standard Windows Wait/Busy cursor handles for automatic Loading animation detection
         let h_wait = LoadCursorW(None, IDC_WAIT).ok();
@@ -522,23 +524,15 @@ fn main() {
                 }
             }
 
+            let mut latest_move: Option<(i32, i32)> = None;
+            let mut coat_changed = false;
+
             for ev in drained {
                 match ev {
                     InputEvent::Move(x, y) => {
                         if !controller.paused {
                             controller.on_mouse_move(Vec2::new(x as f32, y as f32));
-                            if controller.show_dot && (x, y) != last_dot_pos {
-                                last_dot_pos = (x, y);
-                                let _ = SetWindowPos(
-                                    dot_hwnd,
-                                    HWND_TOPMOST,
-                                    x - (DOT_SIZE as i32) / 2,
-                                    y - (DOT_SIZE as i32) / 2,
-                                    0,
-                                    0,
-                                    SWP_NOSIZE | SWP_NOACTIVATE,
-                                );
-                            }
+                            latest_move = Some((x, y));
                         }
                     }
                     InputEvent::LeftDown => {
@@ -572,16 +566,55 @@ fn main() {
                                     *g = controller.paused;
                                 }
                             }
-                            let sw = if controller.paused { SW_HIDE } else { SW_SHOWNOACTIVATE };
-                            let _ = ShowWindow(hwnd, sw);
-                            let _ = ShowWindow(
-                                dot_hwnd,
-                                if controller.paused || !controller.show_dot {
-                                    SW_HIDE
-                                } else {
-                                    SW_SHOWNOACTIVATE
-                                },
-                            );
+                            if controller.paused {
+                                // Unhook global hooks completely while paused -> zero OS input overhead!
+                                if let Some(mh) = mouse_hook.take() {
+                                    let _ = UnhookWindowsHookEx(mh);
+                                }
+                                if let Some(kh) = kbd_hook.take() {
+                                    let _ = UnhookWindowsHookEx(kh);
+                                }
+                                let _ = ShowWindow(hwnd, SW_HIDE);
+                                let _ = ShowWindow(dot_hwnd, SW_HIDE);
+                            } else {
+                                // Re-install global hooks & re-sync cursor position on resume
+                                if mouse_hook.is_none() {
+                                    mouse_hook = SetWindowsHookExW(
+                                        WH_MOUSE_LL,
+                                        Some(mouse_hook_proc),
+                                        hinst,
+                                        0,
+                                    )
+                                    .ok();
+                                }
+                                if kbd_hook.is_none() {
+                                    kbd_hook = SetWindowsHookExW(
+                                        WH_KEYBOARD_LL,
+                                        Some(keyboard_hook_proc),
+                                        hinst,
+                                        0,
+                                    )
+                                    .ok();
+                                }
+                                let mut cur_pt = POINT::default();
+                                if GetCursorPos(&mut cur_pt).is_ok() {
+                                    controller.on_mouse_move(Vec2::new(
+                                        cur_pt.x as f32,
+                                        cur_pt.y as f32,
+                                    ));
+                                    latest_move = Some((cur_pt.x, cur_pt.y));
+                                }
+                                last_tick = Instant::now();
+                                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                                let _ = ShowWindow(
+                                    dot_hwnd,
+                                    if controller.show_dot {
+                                        SW_SHOWNOACTIVATE
+                                    } else {
+                                        SW_HIDE
+                                    },
+                                );
+                            }
                         }
                         IDM_TOGGLE_DOT => {
                             controller.show_dot = !controller.show_dot;
@@ -618,6 +651,7 @@ fn main() {
                         }
                         IDM_COAT_BLACK => {
                             controller.coat = Coat::Black;
+                            coat_changed = true;
                             if let Some(m) = CURRENT_COAT.get() {
                                 if let Ok(mut g) = m.lock() {
                                     *g = Coat::Black;
@@ -626,6 +660,7 @@ fn main() {
                         }
                         IDM_COAT_ORANGE => {
                             controller.coat = Coat::Orange;
+                            coat_changed = true;
                             if let Some(m) = CURRENT_COAT.get() {
                                 if let Ok(mut g) = m.lock() {
                                     *g = Coat::Orange;
@@ -634,6 +669,7 @@ fn main() {
                         }
                         IDM_COAT_WHITE => {
                             controller.coat = Coat::White;
+                            coat_changed = true;
                             if let Some(m) = CURRENT_COAT.get() {
                                 if let Ok(mut g) = m.lock() {
                                     *g = Coat::White;
@@ -642,6 +678,7 @@ fn main() {
                         }
                         IDM_COAT_CALICO => {
                             controller.coat = Coat::Calico;
+                            coat_changed = true;
                             if let Some(m) = CURRENT_COAT.get() {
                                 if let Ok(mut g) = m.lock() {
                                     *g = Coat::Calico;
@@ -692,6 +729,31 @@ fn main() {
                 break;
             }
 
+            if coat_changed {
+                dot_pixmap = render_cursor_dot(DOT_SIZE, controller.coat);
+                dot_surface.present(
+                    dot_hwnd,
+                    &dot_pixmap,
+                    last_dot_pos.0 - (DOT_SIZE as i32) / 2,
+                    last_dot_pos.1 - (DOT_SIZE as i32) / 2,
+                );
+            }
+
+            if let Some((x, y)) = latest_move {
+                if !controller.paused && controller.show_dot && (x, y) != last_dot_pos {
+                    last_dot_pos = (x, y);
+                    let _ = SetWindowPos(
+                        dot_hwnd,
+                        HWND_TOPMOST,
+                        x - (DOT_SIZE as i32) / 2,
+                        y - (DOT_SIZE as i32) / 2,
+                        0,
+                        0,
+                        SWP_NOSIZE | SWP_NOACTIVATE,
+                    );
+                }
+            }
+
             // Poll Windows system busy/loading cursor every ~140ms
             if !controller.paused && last_cursor_poll.elapsed() >= Duration::from_millis(140) {
                 last_cursor_poll = Instant::now();
@@ -725,18 +787,62 @@ fn main() {
                 );
             }
 
-            let frame_budget = if controller.paused || controller.is_sleeping() {
-                Duration::from_millis(50)
+            // Message-pump-aware wait: NEVER block WH_MOUSE_LL with thread::sleep!
+            // When paused, sleep with INFINITE until a tray message wakes us (0% CPU, 0ms mouse lag).
+            // When active/sleeping, wake immediately on any input message so OS mouse stays 1000Hz smooth.
+            if controller.paused {
+                let _ = MsgWaitForMultipleObjectsEx(
+                    None,
+                    INFINITE,
+                    QS_ALLINPUT,
+                    MWMO_INPUTAVAILABLE,
+                );
             } else {
-                Duration::from_millis(16)
-            };
-            let elapsed = now.elapsed();
-            if elapsed < frame_budget {
-                std::thread::sleep(frame_budget - elapsed);
+                let frame_budget = if controller.is_sleeping() {
+                    Duration::from_millis(50)
+                } else {
+                    Duration::from_millis(16)
+                };
+                loop {
+                    let elapsed = now.elapsed();
+                    if elapsed >= frame_budget {
+                        break;
+                    }
+                    let remain_ms = (frame_budget - elapsed).as_millis().max(1) as u32;
+                    let _ = MsgWaitForMultipleObjectsEx(
+                        None,
+                        remain_ms,
+                        QS_ALLINPUT,
+                        MWMO_INPUTAVAILABLE,
+                    );
+                    let mut wmsg = MSG::default();
+                    while PeekMessageW(&mut wmsg, None, 0, 0, PM_REMOVE).as_bool() {
+                        if wmsg.message == WM_QUIT {
+                            running = false;
+                        }
+                        DispatchMessageW(&wmsg);
+                    }
+                    if !running {
+                        break;
+                    }
+                    // If sleeping and user just interacted, break immediately to wake cat up!
+                    if controller.is_sleeping() {
+                        let has_events = EVENTS
+                            .get()
+                            .and_then(|m| m.lock().ok())
+                            .map(|q| !q.is_empty())
+                            .unwrap_or(false);
+                        if has_events {
+                            break;
+                        }
+                    }
+                }
             }
         }
 
-        let _ = UnhookWindowsHookEx(mouse_hook);
+        if let Some(mh) = mouse_hook {
+            let _ = UnhookWindowsHookEx(mh);
+        }
         if let Some(kh) = kbd_hook {
             let _ = UnhookWindowsHookEx(kh);
         }

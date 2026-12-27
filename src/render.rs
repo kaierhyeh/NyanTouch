@@ -1536,35 +1536,25 @@ fn draw_fx(
     }
 }
 
-/// Renders the precision cursor marker as a faint soft dark ground shadow with a subtle
-/// gray-white rim ring so it stays clearly visible on dark backgrounds too.
-pub fn render_cursor_dot(size: u32) -> Pixmap {
+/// Renders the precision cursor indicator dot in the exact same 2.5D die-cut sticker style
+/// as the cat (soft ground shadow + fine coat-matched sticker border + coat fur & markings).
+pub fn render_cursor_dot(size: u32, coat: Coat) -> Pixmap {
     let mut pm = Pixmap::new(size, size).unwrap();
     pm.fill(Color::TRANSPARENT);
     let c = size as f32 * 0.5;
+    let s = size as f32 / 24.0;
+    let pal = palette_for(coat);
 
-    // 1. Soft light-gray/off-white outer halo for dark-background readability
-    stroke_ellipse_rot(
-        &mut pm,
-        c,
-        c,
-        7.0,
-        4.6,
-        0.0,
-        1.45,
-        Color::from_rgba(0.88, 0.90, 0.94, 0.42).unwrap(),
-    );
-
-    // 2. 10 concentric ultra-soft translucent dark layers -> delicate faint shadow on the ground
-    for i in 0..10 {
-        let t = i as f32 / 9.0;
-        let rx = 2.8 + t * 4.6;
-        let ry = 1.9 + t * 3.0;
-        let alpha = (1.0 - t) * 0.042 + 0.006;
+    // 1. Soft multi-layered ambient ground shadow underneath the dot (matches the cat's shadow)
+    for i in 0..8 {
+        let t = i as f32 / 7.0;
+        let rx = (4.2 + t * 3.2) * s;
+        let ry = (2.4 + t * 1.9) * s;
+        let alpha = (1.0 - t) * 0.036 + 0.005;
         fill_ellipse_rot(
             &mut pm,
             c,
-            c,
+            c + 2.2 * s,
             rx,
             ry,
             0.0,
@@ -1573,17 +1563,81 @@ pub fn render_cursor_dot(size: u32) -> Pixmap {
         );
     }
 
-    // 3. Delicate gray-white ring so the exact hotspot stays visible on pure dark wallpapers/editors
-    stroke_ellipse_rot(
-        &mut pm,
-        c,
-        c,
-        6.1,
-        4.0,
-        0.0,
-        0.95,
-        Color::from_rgba(0.92, 0.93, 0.96, 0.58).unwrap(),
-    );
+    // 2. Fine die-cut sticker outline (matches the cat's crisp halved sticker border!)
+    let r_core = 4.0 * s;
+    let r_border = r_core + 1.45 * s;
+    fill_circle(&mut pm, c, c, r_border, pal.sticker);
+
+    // 3. Solid coat-colored core + clipped markings/rim matching the selected cat coat
+    fill_circle(&mut pm, c, c, r_core, pal.fur);
+
+    if let Some(core_path) = PathBuilder::from_circle(c, c, r_core) {
+        if let Some(mut mask) = Mask::new(pm.width(), pm.height()) {
+            mask.fill_path(&core_path, FillRule::Winding, true, Transform::identity());
+            match coat {
+                Coat::Orange => {
+                    if let Some(st) = pal.stripe {
+                        stroke_quad_masked(
+                            &mut pm,
+                            (c - 2.6 * s, c - 3.6 * s),
+                            (c - 1.4 * s, c - 1.2 * s),
+                            (c - 2.0 * s, c + 1.0 * s),
+                            1.15 * s,
+                            st,
+                            Some(&mask),
+                        );
+                        stroke_quad_masked(
+                            &mut pm,
+                            (c + 1.2 * s, c - 3.8 * s),
+                            (c + 2.0 * s, c - 1.0 * s),
+                            (c + 1.0 * s, c + 1.6 * s),
+                            1.15 * s,
+                            st,
+                            Some(&mask),
+                        );
+                    }
+                }
+                Coat::Calico => {
+                    if let Some(patch) = pal.patch {
+                        fill_ellipse_rot(
+                            &mut pm,
+                            c - 2.1 * s,
+                            c - 1.8 * s,
+                            2.5 * s,
+                            2.1 * s,
+                            -0.3,
+                            patch,
+                            Some(&mask),
+                        );
+                    }
+                    if let Some(orange) = pal.stripe {
+                        fill_ellipse_rot(
+                            &mut pm,
+                            c + 2.1 * s,
+                            c + 1.6 * s,
+                            2.5 * s,
+                            2.1 * s,
+                            0.3,
+                            orange,
+                            Some(&mask),
+                        );
+                    }
+                }
+                Coat::Black | Coat::White => {
+                    // Subtle curved inner depth rim just like the cat silhouette
+                    stroke_quad_masked(
+                        &mut pm,
+                        (c - 2.6 * s, c - 1.6 * s),
+                        (c - 1.2 * s, c - 3.1 * s),
+                        (c + 1.2 * s, c - 2.9 * s),
+                        0.95 * s,
+                        pal.rim,
+                        Some(&mask),
+                    );
+                }
+            }
+        }
+    }
     pm
 }
 
@@ -1786,18 +1840,24 @@ mod snapshot_tests {
             step(&mut c, 0.55);
             snap(&c, &format!("v5_purr_circle_{f:02}"));
         }
-        // Faint cursor shadow dot check on BOTH light & dark backgrounds!
-        let dot_pm = render_cursor_dot(22);
-        let mut bg = Pixmap::new(128, 64).unwrap();
+        // Cat-styled sticker cursor dot check for all 4 coats on BOTH light & dark backgrounds!
+        let mut bg = Pixmap::new(256, 128).unwrap();
         bg.fill(Color::from_rgba8(240, 242, 245, 255));
-        if let Some(dark_rect) = tiny_skia::Rect::from_xywh(64.0, 0.0, 64.0, 64.0) {
+        if let Some(dark_rect) = tiny_skia::Rect::from_xywh(0.0, 64.0, 256.0, 64.0) {
             let mut dp = Paint::default();
             dp.set_color(Color::from_rgba8(24, 26, 32, 255));
             bg.fill_rect(dark_rect, &dp, Transform::identity(), None);
         }
-        bg.draw_pixmap(21, 21, dot_pm.as_ref(), &tiny_skia::PixmapPaint::default(), Transform::identity(), None);
-        bg.draw_pixmap(85, 21, dot_pm.as_ref(), &tiny_skia::PixmapPaint::default(), Transform::identity(), None);
-        bg.save_png(out_dir().join("v9_dot_compare.png")).unwrap();
+        for (i, coat) in [Coat::Black, Coat::Orange, Coat::White, Coat::Calico]
+            .iter()
+            .enumerate()
+        {
+            let dot_pm = render_cursor_dot(24, *coat);
+            let x = (i as i32) * 64 + 20;
+            bg.draw_pixmap(x, 20, dot_pm.as_ref(), &tiny_skia::PixmapPaint::default(), Transform::identity(), None);
+            bg.draw_pixmap(x, 84, dot_pm.as_ref(), &tiny_skia::PixmapPaint::default(), Transform::identity(), None);
+        }
+        bg.save_png(out_dir().join("v18_dot_coats.png")).unwrap();
         // Verification Strip D: 8-frame side-profile Brisk Trot (快走) & softer plush tail
         for coat in [Coat::Orange, Coat::Black] {
             let tag = format!("{coat:?}").to_lowercase();

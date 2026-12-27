@@ -17,7 +17,7 @@ A lightweight, clean-room procedural 2.5D sticker cat cursor overlay for Windows
   - Real-time 2D SDF + Smooth-Min (`smin`) + Marching Squares contour extraction with Laplacian smoothing and fine die-cut sticker outlines.
   - **3-Tier Locomotion**: Smoothly transitions between 4-beat **Walk**, diagonal 2-beat **Brisk Trot**, and a dynamic bounding **Gallop (Run)** with fluid counterbalance tail waves.
 - **Four Coats & Four Sizes**: Switch live between **Black**, **Orange Tabby**, **White**, and **Calico**, in **Small**, **Medium**, **Large (default)**, or **XL**.
-- **Precision Cursor Hotspot Marker**: Subtle translucent ground-shadow dot with a soft light rim ring so you always know the exact pointer position on both light and dark backgrounds.
+- **Cat-Styled Sticker Cursor Dot**: Precision hotspot indicator dot rendered in the exact same die-cut sticker style as your active cat coat (matching fur, stripes/patches, sticker border, and soft ground shadow) so it stays crisp on both light and dark backgrounds.
 - **Power-Saving Frame Pacing**: Runs at 60 FPS when active and automatically drops to ~20 FPS while curled up asleep, using only **~13 MB RAM**.
 - **Built-in Bone Visualizer**: Toggle **Show Bones** from the tray menu to inspect the live 5-color skeletal rig (head/ears, spine, left/right limbs, and 12-joint tail).
 
@@ -108,7 +108,7 @@ A black cat icon will appear in your Windows system tray (bottom-right). Single-
   - 即時 2D SDF + Smooth-Min（`smin`）+ Marching Squares 輪廓平滑化，呈現流暢有機的身體動態與細緻白邊。
   - **三段式自然步態**：隨滑鼠移動速度平滑切換四拍**慢走（Walk）**、對角二拍**快走（Trot）**與伸縮騰躍的**奔跑（Run）**，搭配自然流暢的平衡擺尾。
 - **四種毛色與四段尺寸**：可即時切換**黑貓**、**橘貓（虎斑）**、**白貓**與**三花**，並提供**小 / 中 / 大（預設）/ 特大**尺寸。
-- **精準游標定位底影**：淡雅的地面微影搭配灰白外環，無論在淺色或深色背景都能清楚辨識游標精確點擊點。
+- **貓咪同款貼紙游標定位點**：與目前毛色同步的 2.5D 貼紙圓點（同步毛色、虎斑/三花紋理、細白/深灰貼紙外框與柔和底影），在淺色與深色背景皆清晰俐落。
 - **自動省電降頻**：活動時維持流暢 60 FPS，捲曲睡著後自動降頻至 ~20 FPS，記憶體僅佔 **~13 MB**。
 - **內建骨架檢視模式（Show Bones）**：可從系統匣選單一鍵開啟 5 色骨架除錯疊層（綠：頭耳、黃：脊椎、紅/青：左右四肢、紫：12 節尾巴）。
 
