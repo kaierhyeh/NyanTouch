@@ -2294,6 +2294,56 @@ mod snapshot_tests {
         }
         upg.save_png(out_dir().join("v21_upgrades_verify.png")).unwrap();
 
+        // Verification Strip L: Real high-Hz 1.2px mouse wake -> WakeStretch + Real orbiting cursor -> Pivot Steps!
+        let mut real_wake = CatController::new(start);
+        real_wake.coat = Coat::Black;
+        real_wake.scale = SCALE_LARGE;
+        real_wake.yaw = 2.35;
+        real_wake.pos = start;
+        real_wake.cursor = start.add(Vec2::new(real_wake.yaw.cos() * 44.0, real_wake.yaw.sin() * 44.0));
+        step(&mut real_wake, 5.2);
+        // Simulate 15 tiny 1.2px Windows WH_MOUSE_LL events (just like a real mouse!)
+        for _ in 0..15 {
+            real_wake.on_mouse_move(real_wake.cursor.add(Vec2::new(1.2, 0.0)));
+            real_wake.update(0.008);
+        }
+        assert!(
+            matches!(real_wake.state, crate::cat::CatState::WakeStretch { .. }),
+            "Real 1.2px mouse moves failed to trigger WakeStretch! state = {:?}",
+            real_wake.state
+        );
+
+        let mut piv = CatController::new(start);
+        piv.coat = Coat::Black;
+        piv.scale = SCALE_LARGE;
+        piv.yaw = 0.2;
+        piv.pos = start;
+        piv.cursor = start.add(Vec2::new(0.2_f32.cos() * 45.0, 0.2_f32.sin() * 45.0));
+        step(&mut piv, 0.2);
+        let mut piv_sheet = Pixmap::new(960, 260).unwrap();
+        piv_sheet.fill(Color::from_rgba8(234, 237, 242, 255));
+        let mut max_paw_y = 0.0_f32;
+        for f in 0..6 {
+            for k in 0..4 {
+                let ang = 0.2 + ((f * 4 + k + 1) as f32) * 0.14;
+                piv.on_mouse_move(start.add(Vec2::new(ang.cos() * 45.0, ang.sin() * 45.0)));
+                piv.update(0.016);
+                let pose = piv.evaluate_pose();
+                for leg in &pose.legs {
+                    max_paw_y = max_paw_y.max(leg.paw.y);
+                }
+            }
+            let mut tile = Pixmap::new(SIZE, SIZE).unwrap();
+            let pose = piv.evaluate_pose();
+            render_cat(&mut tile, &pose, piv.coat, piv.scale, false);
+            piv_sheet.draw_pixmap((f as i32) * 160 - 80, -40, tile.as_ref(), &tiny_skia::PixmapPaint::default(), Transform::identity(), None);
+        }
+        assert!(
+            max_paw_y > 7.5,
+            "Pivot stepping paw lift too small ({max_paw_y:.2}), paws looked frozen!"
+        );
+        piv_sheet.save_png(out_dir().join("v22_pivot_steps.png")).unwrap();
+
         // Generate clean 4-coat showcase banner for README (assets/preview.png)
         let mut banner = Pixmap::new(1120, 320).unwrap();
         banner.fill(Color::from_rgba8(240, 242, 246, 255));

@@ -294,6 +294,8 @@ pub struct CatController {
     body_lean_vel: f32,
     turn_bend: f32,
     pivot_blend: f32,
+    pivot_hold: f32,
+    wake_accum: f32,
 
     // Drag-yarn interactive state
     left_down: bool,
@@ -357,6 +359,8 @@ impl CatController {
             body_lean_vel: 0.0,
             turn_bend: 0.0,
             pivot_blend: 0.0,
+            pivot_hold: 0.0,
+            wake_accum: 0.0,
             left_down: false,
             drag_start: start_pos,
             dragging_yarn: false,
@@ -426,31 +430,35 @@ impl CatController {
             }
         }
 
-        if moved > 4.0
+        if moved > 0.5
             && matches!(
                 self.state,
                 CatState::Sleep | CatState::LieDown | CatState::Sit
             )
         {
-            self.idle_timer = 0.0;
-            if matches!(self.state, CatState::Sleep) && self.sleep_blend > 0.72 {
-                if moved > 8.0 {
-                    // Gently waking from deep sleep triggers an adorable WakeUp + Stretch!
-                    // If cursor darted far away, wake straight up to chase immediately.
-                    if pos.sub(self.pos).len() < 220.0 {
+            self.wake_accum += moved;
+            if matches!(self.state, CatState::Sleep) && self.sleep_blend > 0.60 {
+                // Accumulate across high-Hz 1-2px Windows mouse events so waking from deep sleep
+                // ALWAYS reliably triggers the adorable WakeUp + Stretch!
+                if self.wake_accum >= 10.0 {
+                    self.idle_timer = 0.0;
+                    self.wake_accum = 0.0;
+                    if pos.sub(self.pos).len() < 340.0 {
                         self.state = CatState::WakeStretch {
                             timer: 0.0,
-                            duration: 1.55,
+                            duration: 1.45,
                         };
                     } else {
                         self.state = CatState::Idle;
                     }
                 }
-            } else if moved > 14.0 || matches!(self.state, CatState::Sit | CatState::LieDown) {
+            } else if self.wake_accum >= 8.0 {
+                self.idle_timer = 0.0;
+                self.wake_accum = 0.0;
                 self.state = CatState::Idle;
             }
         }
-        if matches!(self.state, CatState::WakeStretch { .. }) && pos.sub(self.pos).len() > 230.0 {
+        if matches!(self.state, CatState::WakeStretch { .. }) && pos.sub(self.pos).len() > 350.0 {
             self.state = CatState::Idle;
         }
 
@@ -717,7 +725,7 @@ impl CatController {
         let can_move = !matches!(
             self.state,
             CatState::Dizzy { .. } | CatState::Purr { .. } | CatState::WakeStretch { .. }
-        );
+        ) && !(matches!(self.state, CatState::Sleep) && self.sleep_blend > 0.60);
 
         let prev_vel = self.vel;
         if can_move {
@@ -751,14 +759,30 @@ impl CatController {
                 self.vel = self.vel.lerp(Vec2::default(), exp_alpha(14.0, dt));
                 self.pos = self.pos.add(self.vel.scale(dt));
 
-                // Actively track left/right cursor motion even while close so lateral tracking is super clear!
-                if dist_to_cursor > 8.0
-                    && (self.dragging_yarn
-                        || matches!(self.state, CatState::PawSwat { .. })
-                        || self.cursor_vel.len() > 25.0)
-                {
+                // Actively track orbiting / lateral cursor motion while close with real pivot stepping!
+                if dist_to_cursor > 8.0 {
                     let desired_yaw = to_cursor.y.atan2(to_cursor.x);
-                    damp_angle(&mut self.yaw, &mut self.yaw_vel, desired_yaw, 15.0, dt);
+                    let angle_err = wrap_angle(desired_yaw - self.yaw).abs();
+                    if self.dragging_yarn
+                        || matches!(self.state, CatState::PawSwat { .. })
+                        || self.cursor_vel.len() > 14.0
+                        || (matches!(self.state, CatState::Idle) && angle_err > 0.22)
+                    {
+                        let turn_omega = if self.dragging_yarn
+                            || matches!(self.state, CatState::PawSwat { .. })
+                        {
+                            15.0
+                        } else {
+                            9.8
+                        };
+                        damp_angle(&mut self.yaw, &mut self.yaw_vel, desired_yaw, turn_omega, dt);
+                    } else if self.idle_timer > 0.45 && matches!(self.state, CatState::Loading) {
+                        let sin_y = self.yaw.sin();
+                        if sin_y < 0.45 {
+                            let preferred = if self.yaw.cos() >= 0.0 { 0.72 } else { PI - 0.72 };
+                            damp_angle(&mut self.yaw, &mut self.yaw_vel, preferred, 4.2, dt);
+                        }
+                    }
                 } else if self.idle_timer > 0.45 && matches!(self.state, CatState::Loading) {
                     // Only turn toward viewer during Loading so the forehead spinner is readable;
                     // Idle / Sit / LieDown / Sleep stay at whatever 360° angle the cat stopped at!
@@ -817,6 +841,9 @@ impl CatController {
                 }
                 if !self.dragging_yarn {
                     if self.idle_timer >= 3.9 {
+                        if !matches!(self.state, CatState::Sleep) {
+                            self.wake_accum = 0.0;
+                        }
                         self.state = CatState::Sleep;
                     } else if self.idle_timer >= 2.5 {
                         self.state = CatState::LieDown;
@@ -834,10 +861,15 @@ impl CatController {
         match self.state {
             CatState::Idle => {
                 // Real in-place pivot stepping when turning around to face an orbiting cursor!
-                if self.yaw_vel.abs() > 0.70 {
-                    target_pivot = ((self.yaw_vel.abs() - 0.65) / 3.0).clamp(0.0, 0.85);
+                if self.yaw_vel.abs() > 0.32 {
+                    self.pivot_hold = 0.22;
+                    self.idle_timer = 0.0;
+                }
+                if self.pivot_hold > 0.0 {
+                    self.pivot_hold = (self.pivot_hold - dt).max(0.0);
+                    target_pivot = (self.yaw_vel.abs() / 1.4).clamp(0.55, 1.0);
                     self.gait_phase = (self.gait_phase
-                        + dt * (self.yaw_vel.abs() * 0.58).clamp(1.3, 3.2))
+                        + dt * (self.yaw_vel.abs() * 0.72).clamp(2.2, 4.2))
                         % 1.0;
                 }
             }
@@ -1351,7 +1383,8 @@ impl CatController {
             paw_swat_r.1 = paw_swat_r.1.max((1.0 - bat) * 0.35);
         }
 
-        let walk_bob = self.walk_blend * (self.gait_phase * 4.0 * PI).sin().abs() * 1.6;
+        let walk_bob = (self.walk_blend * 1.6 + self.pivot_blend * 1.4)
+            * (self.gait_phase * 4.0 * PI).sin().abs();
         let trot_bob = self.trot_blend * (self.gait_phase * 2.0 * PI).sin().abs() * 2.7;
         // Authentic feline bounding gallop (matching the 12-frame Run blueprint):
         // g=0.0 (Frame 1/12): coiled/gathered spring; g=0.5 (Frame 6): fully stretched low gallop!
@@ -1563,10 +1596,20 @@ impl CatController {
             let lift_scale_t = if is_front { 6.2 } else { 6.4 };
             let lift_scale_r = if is_front { 6.8 } else { 6.2 };
 
+            let yaw_sign = if self.yaw_vel.abs() > 0.05 {
+                self.yaw_vel.signum()
+            } else {
+                1.0
+            };
             let walk_dx = w_stride * stride_scale_w * self.walk_blend
-                + w_stride * 3.6 * self.pivot_blend;
+                + w_stride * 5.2 * self.pivot_blend;
             let walk_dy = w_lift * lift_scale_w * self.walk_blend
-                + w_lift * 3.4 * self.pivot_blend;
+                + w_lift * 6.0 * self.pivot_blend;
+            let pivot_dz = w_stride
+                * 4.0
+                * self.pivot_blend
+                * yaw_sign
+                * if is_front { 1.0 } else { -1.0 };
 
             let trot_dx = t_stride * stride_scale_t * self.trot_blend;
             let trot_dy = t_lift * lift_scale_t * self.trot_blend;
@@ -1590,13 +1633,13 @@ impl CatController {
                     + trot_dx
                     + run_dx;
                 let base_y = 3.5 + walk_dy + trot_dy + run_dy + run_hop * 0.45 + jump_y * 0.6;
-                let base_z = side * lerp(6.2, 4.8, sit) + spine_turn_curve * 0.4;
+                let base_z = side * lerp(6.2, 4.8, sit) + spine_turn_curve * 0.4 + pivot_dz;
                 Vec3::new(base_x, base_y, base_z)
             } else {
                 // Real digitigrade cat hind paw: sits neatly forward under the haunch
                 let base_x = -half_len + lerp(1.2, 4.5, sit) + walk_dx + trot_dx + run_dx;
                 let base_y = 3.5 + walk_dy + trot_dy + run_dy + run_hop * 0.45 + jump_y * 0.6;
-                let base_z = side * lerp(6.3, 7.6, sit) + spine_turn_curve * 0.35;
+                let base_z = side * lerp(6.3, 7.6, sit) + spine_turn_curve * 0.35 + pivot_dz;
                 Vec3::new(base_x, base_y, base_z)
             };
 
