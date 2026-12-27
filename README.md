@@ -1,4 +1,4 @@
-# Neko (Rust Cat Cursor) <a href="#neko-桌面貓咪游標"><img align="right" height="30" src="https://img.shields.io/badge/中文-sienna?style=for-the-badge" alt="中文" /></a>
+# Neko (Desktop Cat Companion) <a href="#neko-桌面貓咪游標"><img align="right" height="30" src="https://img.shields.io/badge/中文-sienna?style=for-the-badge" alt="中文" /></a>
 
 A lightweight, clean-room procedural 2.5D sticker cat cursor overlay for Windows written in **pure Rust** using **Win32 Layered Windows** and **`tiny-skia`**. Every frame is generated in real time from an articulated 3D skeleton, 2D Signed Distance Field (SDF) smooth-min blending, and Marching Squares contouring—requiring **zero external sprite sheets** and compiling into a single **~640 KB** executable.
 
@@ -21,7 +21,7 @@ A lightweight, clean-room procedural 2.5D sticker cat cursor overlay for Windows
 - **Power-Saving Frame Pacing**: Runs at 60 FPS when active and automatically drops to ~20 FPS while curled up asleep, using only **~13 MB RAM**.
 - **Built-in Bone Visualizer**: Toggle **Show Bones** from the tray menu to inspect the live 5-color skeletal rig (head/ears, spine, left/right limbs, and 12-joint tail).
 
-## 🎮 Interactions & Controls <a href="#neko-rust-cat-cursor"><img align="right" height="30" src="https://img.shields.io/badge/-%E2%86%91_TOP-sienna?style=for-the-badge" alt="↑ TOP" /></a>
+## 🎮 Interactions & Controls <a href="#neko-desktop-cat-companion"><img align="right" height="30" src="https://img.shields.io/badge/-%E2%86%91_TOP-sienna?style=for-the-badge" alt="↑ TOP" /></a>
 
 | Input / Trigger | Cat Reaction |
 | :--- | :--- |
@@ -39,7 +39,7 @@ A lightweight, clean-room procedural 2.5D sticker cat cursor overlay for Windows
 - **Left-Click Tray Icon**: Open the Settings menu (Coats, Sizes, Pause/Resume, Cursor Shadow Dot, Permanent Loading Preview, Show Bones, Exit).
 - **Right-Click Tray Icon**: Instantly toggle **Pause / Resume** (hides or restores the cat and cursor dot in one click).
 
-## 🚀 Download & Compilation <a href="#neko-rust-cat-cursor"><img align="right" height="30" src="https://img.shields.io/badge/-%E2%86%91_TOP-sienna?style=for-the-badge" alt="↑ TOP" /></a>
+## 🚀 Download & Compilation <a href="#neko-desktop-cat-companion"><img align="right" height="30" src="https://img.shields.io/badge/-%E2%86%91_TOP-sienna?style=for-the-badge" alt="↑ TOP" /></a>
 
 ### Option 1: Pre-built Binary (Recommended)
 Download `rust-cat-cursor.exe` directly from the [GitHub Releases](../../releases) page and double-click to run—no installation or runtime dependencies required.
@@ -66,7 +66,7 @@ cargo test --release
 
 A black cat icon will appear in your Windows system tray (bottom-right). Single-instance protection prevents accidental duplicate launches.
 
-## 📊 Performance & Architecture <a href="#neko-rust-cat-cursor"><img align="right" height="30" src="https://img.shields.io/badge/-%E2%86%91_TOP-sienna?style=for-the-badge" alt="↑ TOP" /></a>
+## 📊 Performance & Architecture <a href="#neko-desktop-cat-companion"><img align="right" height="30" src="https://img.shields.io/badge/-%E2%86%91_TOP-sienna?style=for-the-badge" alt="↑ TOP" /></a>
 
 - **Binary size**: ~640 KB (Release with LTO + strip, zero external assets)
 - **Memory footprint**: ~13 MB RAM
@@ -79,8 +79,8 @@ A black cat icon will appear in your Windows system tray (bottom-right). Single-
 
 ## 💡 Inspiration & License
 
-- **Inspiration**: Inspired by [Cat Cursor](https://www.catcursor.space/). All Rust code, 3D rig math, SDF renderer, and animations in this repository are an original, clean-room implementation written from scratch with no third-party assets or copied code.
-- **License**: Released under the [MIT License](LICENSE).
+- **Inspiration**: Conceptually inspired by [Cat Cursor](https://www.catcursor.space/). This project is an **independent, non-commercial clean-room implementation** written from scratch in Rust with zero copied code or external assets, and is **not affiliated with, endorsed by, or associated with** Cat Cursor or its creator.
+- **License**: Released under the [Apache License 2.0](LICENSE).
 
 
 <br/>
@@ -89,7 +89,7 @@ A black cat icon will appear in your Windows system tray (bottom-right). Single-
 
 <br/>
 
-# Neko (桌面貓咪游標) <a href="#neko-rust-cat-cursor"><img align="right" height="30" src="https://img.shields.io/badge/-TOP-sienna?style=for-the-badge" alt="TOP" /></a>
+# Neko (桌面貓咪游標) <a href="#neko-desktop-cat-companion"><img align="right" height="30" src="https://img.shields.io/badge/-TOP-sienna?style=for-the-badge" alt="TOP" /></a>
 
 一款以 **純 Rust**、**Win32 Layered Window** 與 **`tiny-skia`** 從零打造的輕量級 Windows 桌面 2.5D 貼紙貓游標。所有畫面皆由 3D 骨架物理、2D 符號距離場（SDF）平滑融合與 Marching Squares 輪廓即時算繪而成，**不需要任何外部 Sprite 圖檔**，編譯後僅為單一 **~640 KB** 執行檔。
 
@@ -170,5 +170,5 @@ cargo test --release
 
 ## 💡 靈感來源與授權
 
-- **靈感來源**：本專案靈感啟發自 [Cat Cursor](https://www.catcursor.space/)。所有 Rust 原始碼、3D 骨架演算法、SDF 算繪器與動畫邏輯皆為從零獨立撰寫之原創實作，不含任何複製程式碼或外部圖檔。
-- **開源授權**：採用 [MIT License](LICENSE) 釋出。
+- **靈感來源**：本專案概念啟發自 [Cat Cursor](https://www.catcursor.space/)。所有 Rust 原始碼、3D 骨架演算法、SDF 算繪器與動畫邏輯皆為從零獨立撰寫之**非營利原創實作（Clean-Room Implementation）**，不含任何複製程式碼或外部圖檔，且**與 Cat Cursor 及其原作者無任何隸屬、合作或背書關係**。
+- **開源授權**：採用 [Apache License 2.0](LICENSE) 釋出。
