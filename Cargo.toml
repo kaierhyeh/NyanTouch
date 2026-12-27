@@ -1,9 +1,13 @@
 [package]
-name = "rust-cat-cursor"
-version = "0.1.0"
+name = "nyantouch"
+version = "0.2.0"
 edition = "2021"
 license = "Apache-2.0"
-description = "Original procedural 2.5D sticker desktop cat companion for Windows written in pure Rust."
+description = "にゃんタッチ (NyanTouch) — Original procedural 2.5D sticker desktop cat companion for Windows written in pure Rust."
+
+[[bin]]
+name = "NyanTouch"
+path = "src/main.rs"
 
 [dependencies]
 tiny-skia = "0.11"
