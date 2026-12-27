@@ -44,6 +44,10 @@ pub enum CatState {
     Sit,
     LieDown,
     Sleep,
+    WakeStretch {
+        timer: f32,
+        duration: f32,
+    },
     Loading,
     PawSwat {
         side: PawSide,
@@ -288,6 +292,8 @@ pub struct CatController {
 
     body_lean: f32,
     body_lean_vel: f32,
+    turn_bend: f32,
+    pivot_blend: f32,
 
     // Drag-yarn interactive state
     left_down: bool,
@@ -349,6 +355,8 @@ impl CatController {
             tail_lift_vel: 0.0,
             body_lean: 0.0,
             body_lean_vel: 0.0,
+            turn_bend: 0.0,
+            pivot_blend: 0.0,
             left_down: false,
             drag_start: start_pos,
             dragging_yarn: false,
@@ -398,7 +406,11 @@ impl CatController {
                 self.idle_timer = 0.0;
                 if matches!(
                     self.state,
-                    CatState::Sleep | CatState::LieDown | CatState::Sit | CatState::Loading
+                    CatState::Sleep
+                        | CatState::WakeStretch { .. }
+                        | CatState::LieDown
+                        | CatState::Sit
+                        | CatState::Loading
                 ) {
                     self.state = CatState::Idle;
                 }
@@ -414,12 +426,32 @@ impl CatController {
             }
         }
 
-        if moved > 4.0 && matches!(self.state, CatState::Sleep | CatState::LieDown | CatState::Sit)
+        if moved > 4.0
+            && matches!(
+                self.state,
+                CatState::Sleep | CatState::LieDown | CatState::Sit
+            )
         {
             self.idle_timer = 0.0;
-            if moved > 14.0 || matches!(self.state, CatState::Sit | CatState::LieDown) {
+            if matches!(self.state, CatState::Sleep) && self.sleep_blend > 0.72 {
+                if moved > 8.0 {
+                    // Gently waking from deep sleep triggers an adorable WakeUp + Stretch!
+                    // If cursor darted far away, wake straight up to chase immediately.
+                    if pos.sub(self.pos).len() < 220.0 {
+                        self.state = CatState::WakeStretch {
+                            timer: 0.0,
+                            duration: 1.55,
+                        };
+                    } else {
+                        self.state = CatState::Idle;
+                    }
+                }
+            } else if moved > 14.0 || matches!(self.state, CatState::Sit | CatState::LieDown) {
                 self.state = CatState::Idle;
             }
+        }
+        if matches!(self.state, CatState::WakeStretch { .. }) && pos.sub(self.pos).len() > 230.0 {
+            self.state = CatState::Idle;
         }
 
         if !self.dragging_yarn
@@ -604,24 +636,26 @@ impl CatController {
                 if !*finishing {
                     let remaining = *target_turns - *turns;
                     let dir = if remaining >= 0.0 { 1.0 } else { -1.0 };
-                    let desired_speed = if remaining.abs() < 0.45 {
-                        dir * (0.55 + remaining.abs() * 2.1)
+                    let desired_speed = if remaining.abs() < 0.48 {
+                        dir * (0.55 + remaining.abs() * 2.0)
                     } else {
                         dir * speed.abs().clamp(1.35, 2.8)
                     };
                     *speed = lerp(*speed, desired_speed, exp_alpha(8.5, dt));
-                    let step = *speed * dt;
 
-                    let near_start = turns.abs() < 0.14;
-                    let near_end = remaining.abs() < 0.30;
+                    // Smooth visible curl-in wind-up BEFORE peak spin speed so the tail visibly
+                    // tucks under the belly instead of vanishing in 3 frames!
+                    let near_end = remaining.abs() < 0.34;
                     let target_curl = if near_end {
-                        smoothstep(0.0, 0.30, remaining.abs()) * 0.85 + 0.15
-                    } else if near_start {
-                        smoothstep(0.0, 0.14, turns.abs()).max(0.28)
+                        smoothstep(0.0, 0.34, remaining.abs()) * 0.80 + 0.20
                     } else {
                         1.0
                     };
-                    *curl = lerp(*curl, target_curl, exp_alpha(14.0, dt));
+                    *curl = lerp(*curl, target_curl, exp_alpha(11.5, dt));
+
+                    // Gently ease angular spin speed in while curling up
+                    let spin_ramp = 0.28 + 0.72 * smoothstep(0.0, 0.78, *curl);
+                    let step = *speed * spin_ramp * dt;
 
                     if (remaining > 0.0 && step >= remaining)
                         || (remaining < 0.0 && step <= remaining)
@@ -633,10 +667,17 @@ impl CatController {
                         *turns += step;
                     }
                 } else {
-                    *curl = lerp(*curl, 0.0, exp_alpha(14.0, dt));
-                    if *curl < 0.03 {
+                    // Graceful uncurl so you clearly see the tail unfurl smoothly as the cat lands
+                    *curl = lerp(*curl, 0.0, exp_alpha(8.5, dt));
+                    if *curl < 0.025 {
                         self.state = CatState::Idle;
                     }
+                }
+            }
+            CatState::WakeStretch { timer, duration } => {
+                *timer += dt;
+                if *timer >= *duration {
+                    self.state = CatState::Idle;
                 }
             }
             CatState::Purr {
@@ -673,7 +714,10 @@ impl CatController {
         };
         let to_cursor = self.cursor.sub(self.pos);
         let dist_to_cursor = to_cursor.len();
-        let can_move = !matches!(self.state, CatState::Dizzy { .. } | CatState::Purr { .. });
+        let can_move = !matches!(
+            self.state,
+            CatState::Dizzy { .. } | CatState::Purr { .. } | CatState::WakeStretch { .. }
+        );
 
         let prev_vel = self.vel;
         if can_move {
@@ -783,10 +827,20 @@ impl CatController {
             }
         }
 
-        // Advance gait phase for Walk, Trot, Run, and tight-circle Purr/Dizzy
+        // Advance gait phase for Walk, Trot, Run, in-place Pivot stepping, and tight-circle Purr/Dizzy
         let mut purr_walk = 0.0_f32;
         let mut dizzy_run = 0.0_f32;
+        let mut target_pivot = 0.0_f32;
         match self.state {
+            CatState::Idle => {
+                // Real in-place pivot stepping when turning around to face an orbiting cursor!
+                if self.yaw_vel.abs() > 0.70 {
+                    target_pivot = ((self.yaw_vel.abs() - 0.65) / 3.0).clamp(0.0, 0.85);
+                    self.gait_phase = (self.gait_phase
+                        + dt * (self.yaw_vel.abs() * 0.58).clamp(1.3, 3.2))
+                        % 1.0;
+                }
+            }
             CatState::Walk => {
                 self.gait_phase = (self.gait_phase + dt * (speed / 52.0).clamp(1.2, 3.0)) % 1.0;
             }
@@ -817,6 +871,7 @@ impl CatController {
             _ => {}
         }
 
+        self.pivot_blend = lerp(self.pivot_blend, target_pivot, exp_alpha(10.0, dt));
         let target_walk = if matches!(self.state, CatState::Walk) {
             1.0
         } else {
@@ -839,6 +894,11 @@ impl CatController {
         } else {
             0.0
         };
+        let wake_u = if let CatState::WakeStretch { timer, duration } = self.state {
+            Some((timer / duration).clamp(0.0, 1.0))
+        } else {
+            None
+        };
         let target_sit = if matches!(self.state, CatState::Sit | CatState::Loading) {
             1.0
         } else if matches!(self.state, CatState::LieDown) {
@@ -848,6 +908,8 @@ impl CatController {
         };
         let target_lie = if matches!(self.state, CatState::Sleep) {
             1.0
+        } else if let Some(wu) = wake_u {
+            1.0 - smoothstep(0.0, 0.30, wu)
         } else if matches!(self.state, CatState::LieDown) {
             smoothstep(0.0, 0.48, lie_u)
         } else {
@@ -855,14 +917,22 @@ impl CatController {
         };
         let target_sleep = if matches!(self.state, CatState::Sleep) {
             1.0
+        } else if let Some(wu) = wake_u {
+            1.0 - smoothstep(0.0, 0.22, wu)
         } else if matches!(self.state, CatState::LieDown) {
             smoothstep(0.46, 0.98, lie_u)
         } else {
             0.0
         };
-        // Sleepy slow blink near the end of Sit, then progressive heavy drooping eyelids in LieDown
+        // Sleepy slow blink near the end of Sit, heavy drooping lids in LieDown,
+        // and groggy-wake -> blissful-stretch squint during WakeStretch!
         let target_drowsy = if matches!(self.state, CatState::Sleep) {
             1.0
+        } else if let Some(wu) = wake_u {
+            let groggy = (1.0 - smoothstep(0.0, 0.26, wu)) * 0.65;
+            let stretch_squint =
+                smoothstep(0.34, 0.50, wu) * (1.0 - smoothstep(0.70, 0.86, wu)) * 0.62;
+            groggy.max(stretch_squint)
         } else if matches!(self.state, CatState::LieDown) {
             smoothstep(0.32, 0.90, lie_u)
         } else if matches!(self.state, CatState::Sit) && self.idle_timer > 2.02 && self.idle_timer < 2.40 {
@@ -943,14 +1013,17 @@ impl CatController {
 
         let accel = self.vel.sub(prev_vel).scale(1.0 / dt);
         let forward = Vec2::new(self.yaw.cos(), self.yaw.sin());
-        let fwd_accel = (accel.x * forward.x + accel.y * forward.y) * 0.0004;
+        let fwd_accel = (accel.x * forward.x + accel.y * forward.y) * 0.00048;
         damp_spring(
             &mut self.body_lean,
             &mut self.body_lean_vel,
-            fwd_accel.clamp(-0.28, 0.28),
+            fwd_accel.clamp(-0.34, 0.30),
             12.0,
             dt,
         );
+        // Natural C-curve spine bend into turns while walking, trotting, running, or pivoting!
+        let target_turn_bend = (self.yaw_vel * 1.15).clamp(-6.5, 6.5);
+        self.turn_bend = lerp(self.turn_bend, target_turn_bend, exp_alpha(11.0, dt));
 
         let target_head_rel = if matches!(self.state, CatState::Meow { .. }) {
             // Gently turn head slightly toward the viewer during Meow so the cute fanged face is clearly visible!
@@ -1012,11 +1085,13 @@ impl CatController {
 
         let mut total_yaw = self.yaw;
         let mut orbit_offset = Vec3::default();
-        let mut spine_turn_curve = 0.0_f32;
+        let mut spine_turn_curve =
+            self.turn_bend * (1.0 - self.sleep_blend) * (1.0 - self.sit_blend * 0.7);
         let mut somersault_pitch = 0.0;
         let mut flop_roll = 0.0;
         let mut jump_y = 0.0;
         let mut roll_blend = 0.0;
+        let mut stretch_blend = 0.0_f32;
         let mut chest_rear_up = 0.0;
         let mut body_pitch_extra = 0.0;
         let mut flop_kick = 0.0_f32;
@@ -1258,6 +1333,12 @@ impl CatController {
                 fx_meow = Some((env, loud));
                 fx_zzz = 0.0;
             }
+            CatState::WakeStretch { timer, duration } => {
+                let u = (timer / duration).clamp(0.0, 1.0);
+                // Iconic feline downward-dog bow stretch right after waking up!
+                stretch_blend = smoothstep(0.22, 0.44, u) * (1.0 - smoothstep(0.72, 0.94, u));
+                fx_zzz = 0.0;
+            }
             CatState::Loading => {
                 fx_zzz = 0.0;
             }
@@ -1292,6 +1373,7 @@ impl CatController {
         let pelvis_y = lerp(20.6, 11.4, sit);
         let pelvis_y = lerp(pelvis_y, 9.6, lie);
         let pelvis_y = lerp(pelvis_y, 9.2, sleep);
+        let pelvis_y = lerp(pelvis_y, 26.8, stretch_blend);
         let pelvis_y = lerp(pelvis_y, lerp(16.8, 15.2, run_extend), self.run_blend);
         let pelvis_y = (lerp(pelvis_y, 13.0, roll_blend) - swat_pelvis_drop)
             .max(8.2)
@@ -1303,6 +1385,7 @@ impl CatController {
         let chest_y = lerp(19.6, 22.8, sit);
         let chest_y = lerp(chest_y, 10.6, lie);
         let chest_y = lerp(chest_y, 9.6, sleep);
+        let chest_y = lerp(chest_y, 10.6, stretch_blend);
         let chest_y = lerp(chest_y, lerp(15.6, 17.4, run_extend), self.run_blend);
         let chest_y = (lerp(chest_y, 15.0, roll_blend) + chest_rear_up).max(9.0)
             + breath * (0.45 + sleep * 0.55)
@@ -1318,6 +1401,7 @@ impl CatController {
 
         let half_len = 13.2
             * body_stretch
+            * (1.0 + 0.22 * stretch_blend)
             * lerp(1.0, 0.56, sit)
             * lerp(1.0, 0.86, lie * (1.0 - sleep))
             * lerp(1.0, 0.70, sleep)
@@ -1338,6 +1422,7 @@ impl CatController {
         let run_arch = self.run_blend * (1.0 - run_extend) * 3.2;
         let mid_y = (pelvis_y + chest_y) * 0.5
             - lerp(0.5, -2.5, sit)
+            - stretch_blend * 2.4
             + lie * 0.6
             + sleep * 0.8
             + run_arch
@@ -1478,8 +1563,10 @@ impl CatController {
             let lift_scale_t = if is_front { 6.2 } else { 6.4 };
             let lift_scale_r = if is_front { 6.8 } else { 6.2 };
 
-            let walk_dx = w_stride * stride_scale_w * self.walk_blend;
-            let walk_dy = w_lift * lift_scale_w * self.walk_blend;
+            let walk_dx = w_stride * stride_scale_w * self.walk_blend
+                + w_stride * 3.6 * self.pivot_blend;
+            let walk_dy = w_lift * lift_scale_w * self.walk_blend
+                + w_lift * 3.4 * self.pivot_blend;
 
             let trot_dx = t_stride * stride_scale_t * self.trot_blend;
             let trot_dy = t_lift * lift_scale_t * self.trot_blend;
@@ -1487,9 +1574,21 @@ impl CatController {
             // Slight forward bias on front gallop reach & inward gather on hind gallop coil
             let run_dx = (r_stride * stride_scale_r + if is_front { 2.0 } else { -1.5 }) * self.run_blend;
             let run_dy = r_lift * lift_scale_r * self.run_blend;
+            // Subtle braking brace when decelerating hard
+            let brake_brace = if is_front {
+                (-self.body_lean).max(0.0) * 5.2
+            } else {
+                0.0
+            };
 
             let mut paw = if is_front {
-                let base_x = half_len + swat_lunge_x * 0.4 + lerp(1.5, 4.0, sit) + walk_dx + trot_dx + run_dx;
+                let base_x = half_len
+                    + swat_lunge_x * 0.4
+                    + lerp(1.5, 4.0, sit)
+                    + brake_brace
+                    + walk_dx
+                    + trot_dx
+                    + run_dx;
                 let base_y = 3.5 + walk_dy + trot_dy + run_dy + run_hop * 0.45 + jump_y * 0.6;
                 let base_z = side * lerp(6.2, 4.8, sit) + spine_turn_curve * 0.4;
                 Vec3::new(base_x, base_y, base_z)
@@ -1500,6 +1599,16 @@ impl CatController {
                 let base_z = side * lerp(6.3, 7.6, sit) + spine_turn_curve * 0.35;
                 Vec3::new(base_x, base_y, base_z)
             };
+
+            if stretch_blend > 0.01 {
+                // Big bowing cat stretch: front paws slide far forward flat on ground, hind paws stay grounded under high hips!
+                let stretch_paw = if is_front {
+                    Vec3::new(half_len + 12.8, 3.4, side * 4.2)
+                } else {
+                    Vec3::new(-half_len - 1.2, 3.5, side * 6.0)
+                };
+                paw = paw.lerp(stretch_paw, stretch_blend);
+            }
 
             // Splay all four paws playfully upward into the air when flopped during Dizzy!
             if flop_kick > 0.05 {
@@ -1540,8 +1649,9 @@ impl CatController {
 
             if is_front {
                 // Taller, graceful front legs emerging cleanly from high chest socket down to y=3.5!
-                let mut l1 = 8.4;
-                let mut l2 = 8.4;
+                // Elongate smoothly during WakeStretch so the outstretched front legs reach cleanly without kinking!
+                let mut l1 = lerp(8.4, 11.2, stretch_blend);
+                let mut l2 = lerp(8.4, 11.2, stretch_blend);
                 let mut bend_dir = Vec3::new(-1.0, 0.2, side * 0.1);
                 let (windup, strike) = if side < 0.0 { paw_swat_l } else { paw_swat_r };
                 let whip = if side < 0.0 { swat_whip_l } else { swat_whip_r };
@@ -1714,16 +1824,18 @@ impl CatController {
                 + run_flow * (0.06 + flex * 0.16)
                 + flex * 0.16;
             let sit_floor_arc = lerp(-0.45, 0.0, smoothstep(0.0, 0.45, frac));
+            let stretch_tail_arc = lerp(0.95, 2.05, smoothstep(0.0, 0.78, frac));
             let base_arc = lerp(relaxed_arc, run_arc, self.run_blend);
             let base_arc = lerp(base_arc, sit_floor_arc, rest_floor);
+            let base_arc = lerp(base_arc, stretch_tail_arc, stretch_blend);
             let base_arc = lerp(base_arc, snap_up_arc, swat_tail_snap_up);
             let soft_bob_ripple =
                 (self.tail_phase * 0.85 - frac * 3.2).cos() * (0.09 + flex * 0.22) * sleep_still * (1.0 - rest_floor * 0.85);
-            let lift_now = if rest_floor > 0.45 || swat_tail_snap_up > 0.3 {
+            let lift_now = if rest_floor > 0.45 || swat_tail_snap_up > 0.3 || stretch_blend > 0.3 {
                 1.0
             } else {
                 let base_lift = (self.tail_lift - swat_tail_balance * 0.65).clamp(0.04, 1.02);
-                lerp(base_lift, 1.0, self.run_blend.max(rest_floor))
+                lerp(base_lift, 1.0, self.run_blend.max(rest_floor).max(stretch_blend))
             };
             let awake_pitch = base_arc * lift_now * (1.0 - flop_kick * 0.85)
                 + soft_bob_ripple * (1.0 - self.run_blend * 0.30);
@@ -1731,10 +1843,9 @@ impl CatController {
             let normal_pitch = lerp(awake_pitch, sleep_pitch, tail_wrap);
 
             // True IN-PLANE (z ~ 0) BELLY COIL during Roll!
-            // Curls directly under the rump, forward along the belly underside, and coils up into the chest
-            // without bulging sideways out of the flank!
-            let tip_first = smoothstep(0.0, 0.78, roll_blend * 1.24 - (1.0 - frac) * 0.22);
-            let belly_pitch = -1.65 - (i as f32) * 0.35;
+            // Smoothly sweeps under the rump & traces cleanly around the belly perimeter with ZERO 1-frame snap!
+            let tip_first = smoothstep(0.0, 0.85, roll_blend * 1.18 - (1.0 - frac) * 0.16);
+            let belly_pitch = -1.35 - (i as f32) * 0.30;
             let belly_side = 0.08 * (frac * PI).sin();
 
             let pitch = lerp(normal_pitch, belly_pitch, tip_first);
@@ -1745,8 +1856,10 @@ impl CatController {
             let dz = side_bend.sin() * seg_len;
 
             let mut p = tail_local[i - 1].add(Vec3::new(dx, dy, dz));
-            if p.y < 4.0 && roll_blend < 0.72 {
-                p.y = 4.0;
+            // Smooth continuous floor-clamp transition during Roll (eliminates the old 0.72 1-frame pop!)
+            let floor_y = lerp(4.0, -24.0, smoothstep(0.18, 0.78, roll_blend));
+            if p.y < floor_y {
+                p.y = floor_y;
             }
             tail_local[i] = p;
         }

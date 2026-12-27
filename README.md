@@ -33,7 +33,7 @@ A lightweight, clean-room procedural 2.5D sticker cat cursor overlay for Windows
 | **Hard Fast Shake** | Accelerating tail-chase circle → dizzy flop with kicking paws & orbiting stars |
 | **Volume Up / Down / Mute Keys** | Turns toward you with happy `∩ ∩` eyes, open fanged mouth, and a hand-drawn `MEOW!` / `...` bubble |
 | **System Loading Cursor** | Sits attentively with an 8-spoke white spinner projected onto its forehead |
-| **Idle** | Sits down briefly, then curls up into a loaf with a tucked, motionless tail and floating `Zzz` |
+| **Idle / Wake Up** | Sits down → lies in sphinx crouch → drowsy heavy eyelids → curls up asleep (`Zzz`); gently waking triggers a bowing **cat stretch** |
 
 ### System Tray Controls
 - **Left-Click Tray Icon**: Open the Settings menu (Coats, Sizes, Pause/Resume, Cursor Shadow Dot, Permanent Loading Preview, Show Bones, Exit).
@@ -124,7 +124,7 @@ A black cat icon will appear in your Windows system tray (bottom-right). Single-
 | **快速劇烈搖晃滑鼠** | 加速繞圈追尾巴後暈倒翻肚踢腳，頭頂旋轉金黃小星星 |
 | **按音量鍵（大聲 / 小聲 / 靜音）** | 轉頭露出開心彎眼 `∩ ∩` 與小尖牙張嘴，頭頂彈出手繪感 `MEOW!`（靜音顯示 `...`）氣泡 |
 | **系統載入中（漏斗 / 轉圈游標）** | 歪頭坐定，額頭上出現 8 瓣旋轉白色載入動畫 |
-| **停止操作（待機）** | 先乖巧坐下，接著捲成貓咪麵包呼呼大睡（尾巴緊貼身體不動並飄出 `Zzz`） |
+| **停止操作 / 叫醒** | 坐下 → 獅身人面趴伏 → 半睜瞌睡眼 → 任意角度捲曲熟睡（尾巴靜止並飄出 `Zzz`）；輕輕叫醒會先做可愛的**伸懶腰** |
 
 ### 系統匣縮圖操作
 - **左鍵點擊縮圖**：開啟完整設定選單（切換毛色、尺寸、暫停/繼續、游標底影開關、常駐載入預覽、顯示骨架、離開程式）。

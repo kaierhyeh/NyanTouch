@@ -1007,7 +1007,47 @@ fn draw_subtle_rims(
     // Subtle sleeping loaf depth rim: softly outlines the tucked wrapped tail against the body
     // from any viewing angle where the wrapped tail sits in front of or beside the curled torso!
     if pose.sleep_blend > 0.35 && pose.roll_blend < 0.25 {
-        let mid_depth = spine_p[2].depth;
+        // Subtle rear-view foreground tail outline: when viewing the cat from behind and the tail
+    // passes in front of the dark back/rump, trace delicate rim edges along the tail silhouette!
+    if pose.sleep_blend < 0.35 && pose.roll_blend < 0.25 {
+        let back_depth = spine_p[1].depth;
+        let tail_n = (tail_p.len() - 1) as f32;
+        for i in 1..tail_p.len() - 1 {
+            let p_prev = tail_p[i - 1];
+            let p_curr = tail_p[i];
+            let p_next = tail_p[i + 1];
+            if p_curr.depth > back_depth + 1.4 {
+                let near_body = ((p_curr.x - spine_p[1].x).hypot(p_curr.y - spine_p[1].y) < 26.0 * s)
+                    || ((p_curr.x - spine_p[2].x).hypot(p_curr.y - spine_p[2].y) < 26.0 * s)
+                    || ((p_curr.x - head_p.x).hypot(p_curr.y - head_p.y) < 24.0 * s);
+                if near_body {
+                    let tx = p_next.x - p_prev.x;
+                    let ty = p_next.y - p_prev.y;
+                    let tlen = tx.hypot(ty).max(1.0);
+                    let nx = -ty / tlen;
+                    let ny = tx / tlen;
+                    let f = i as f32 / tail_n;
+                    let tr = (4.35 - f * 2.25 + (f * PI).sin() * 0.25) * s * 0.92;
+                    for side in [-1.0_f32, 1.0] {
+                        let ox = nx * tr * side;
+                        let oy = ny * tr * side;
+                        stroke_line_masked(
+                            pixmap,
+                            p_prev.x + ox,
+                            p_prev.y + oy,
+                            p_curr.x + ox,
+                            p_curr.y + oy,
+                            rim_w * 0.78,
+                            pal.rim,
+                            mask,
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    let mid_depth = spine_p[2].depth;
         if tail_p[6].depth > mid_depth - 2.0 {
             let inset_y = -2.2 * s;
             stroke_quad_masked(
@@ -1019,6 +1059,46 @@ fn draw_subtle_rims(
                 pal.rim,
                 mask,
             );
+        }
+    }
+
+    // Subtle rear-view foreground tail outline: when viewing the cat from behind and the tail
+    // passes in front of the dark back/rump, trace delicate rim edges along the tail silhouette!
+    if pose.sleep_blend < 0.35 && pose.roll_blend < 0.25 {
+        let back_depth = spine_p[1].depth;
+        let tail_n = (tail_p.len() - 1) as f32;
+        for i in 1..tail_p.len() - 1 {
+            let p_prev = tail_p[i - 1];
+            let p_curr = tail_p[i];
+            let p_next = tail_p[i + 1];
+            if p_curr.depth > back_depth + 1.4 {
+                let near_body = ((p_curr.x - spine_p[1].x).hypot(p_curr.y - spine_p[1].y) < 26.0 * s)
+                    || ((p_curr.x - spine_p[2].x).hypot(p_curr.y - spine_p[2].y) < 26.0 * s)
+                    || ((p_curr.x - head_p.x).hypot(p_curr.y - head_p.y) < 24.0 * s);
+                if near_body {
+                    let tx = p_next.x - p_prev.x;
+                    let ty = p_next.y - p_prev.y;
+                    let tlen = tx.hypot(ty).max(1.0);
+                    let nx = -ty / tlen;
+                    let ny = tx / tlen;
+                    let f = i as f32 / tail_n;
+                    let tr = (4.35 - f * 2.25 + (f * PI).sin() * 0.25) * s * 0.92;
+                    for side in [-1.0_f32, 1.0] {
+                        let ox = nx * tr * side;
+                        let oy = ny * tr * side;
+                        stroke_line_masked(
+                            pixmap,
+                            p_prev.x + ox,
+                            p_prev.y + oy,
+                            p_curr.x + ox,
+                            p_curr.y + oy,
+                            rim_w * 0.78,
+                            pal.rim,
+                            mask,
+                        );
+                    }
+                }
+            }
         }
     }
 
@@ -2161,6 +2241,58 @@ mod snapshot_tests {
         // Place the 4 cat-styled cursor dots (light + dark strip) on the right side of Row 3
         demo.draw_pixmap(1015, 570, bg.as_ref(), &tiny_skia::PixmapPaint::default(), Transform::identity(), None);
         demo.save_png(out_dir().join("v20_demo_verify.png")).unwrap();
+
+        // Verification Strip K: WakeStretch (groggy wake -> bowing cat stretch -> stand) + Smooth Roll + Rear Tail Rim!
+        let mut upg = Pixmap::new(1280, 520).unwrap();
+        upg.fill(Color::from_rgba8(234, 237, 242, 255));
+        // Row 1: WakeUp & Stretch sequence (6 frames) + Rear-view standing & walking (2 frames)
+        let mut wc = CatController::new(start);
+        wc.coat = Coat::Black;
+        wc.scale = SCALE_LARGE;
+        wc.yaw = 2.35;
+        wc.pos = start;
+        wc.cursor = start.add(Vec2::new(wc.yaw.cos() * 44.0, wc.yaw.sin() * 44.0));
+        step(&mut wc, 5.0);
+        // Trigger gentle wake-up stretch!
+        wc.on_mouse_move(wc.cursor.add(Vec2::new(14.0, 0.0)));
+        let wake_dts = [0.15_f32, 0.30, 0.25, 0.25, 0.25, 0.30];
+        for (idx, &dt_step) in wake_dts.iter().enumerate() {
+            step(&mut wc, dt_step);
+            let mut tile = Pixmap::new(SIZE, SIZE).unwrap();
+            let pose = wc.evaluate_pose();
+            render_cat(&mut tile, &pose, wc.coat, wc.scale, false);
+            upg.draw_pixmap((idx as i32) * 160 - 80, -40, tile.as_ref(), &tiny_skia::PixmapPaint::default(), Transform::identity(), None);
+        }
+        // Rear-view check (yaw = -PI/2 facing straight away + -2.2 back-left) to inspect foreground tail rim!
+        for (k, &yaw) in [-PI * 0.5, -2.2].iter().enumerate() {
+            let mut bc = CatController::new(start);
+            bc.coat = Coat::Black;
+            bc.scale = SCALE_LARGE;
+            bc.yaw = yaw;
+            bc.pos = start;
+            bc.cursor = start.add(Vec2::new(yaw.cos() * 44.0, yaw.sin() * 44.0));
+            step(&mut bc, 0.5);
+            let mut tile = Pixmap::new(SIZE, SIZE).unwrap();
+            let pose = bc.evaluate_pose();
+            render_cat(&mut tile, &pose, bc.coat, bc.scale, false);
+            upg.draw_pixmap(((6 + k) as i32) * 160 - 80, -40, tile.as_ref(), &tiny_skia::PixmapPaint::default(), Transform::identity(), None);
+        }
+        // Row 2: Smooth Scroll Roll (8 tightly spaced frames showing pre-curl -> roll -> smooth unfurl!)
+        let mut rc = CatController::new(start);
+        rc.coat = Coat::Black;
+        rc.scale = SCALE_LARGE;
+        rc.yaw = PI;
+        rc.pos = start;
+        rc.cursor = start.add(Vec2::new(-44.0, 0.0));
+        rc.on_wheel(-120);
+        for f in 0..8 {
+            step(&mut rc, 0.115);
+            let mut tile = Pixmap::new(SIZE, SIZE).unwrap();
+            let pose = rc.evaluate_pose();
+            render_cat(&mut tile, &pose, rc.coat, rc.scale, false);
+            upg.draw_pixmap((f as i32) * 160 - 80, 210, tile.as_ref(), &tiny_skia::PixmapPaint::default(), Transform::identity(), None);
+        }
+        upg.save_png(out_dir().join("v21_upgrades_verify.png")).unwrap();
 
         // Generate clean 4-coat showcase banner for README (assets/preview.png)
         let mut banner = Pixmap::new(1120, 320).unwrap();

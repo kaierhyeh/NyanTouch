@@ -19,6 +19,7 @@ use windows::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION,
     DIB_RGB_COLORS, HBITMAP, HDC,
 };
+use windows::Win32::Media::{timeBeginPeriod, timeEndPeriod};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{CreateMutexW, INFINITE};
 use windows::Win32::UI::HiDpi::{
@@ -273,6 +274,36 @@ unsafe extern "system" fn wnd_proc(
     }
 }
 
+struct HighResTimer {
+    active: bool,
+}
+
+impl HighResTimer {
+    fn new() -> Self {
+        Self { active: false }
+    }
+
+    fn set_active(&mut self, want: bool) {
+        if want && !self.active {
+            unsafe {
+                timeBeginPeriod(1);
+            }
+            self.active = true;
+        } else if !want && self.active {
+            unsafe {
+                timeEndPeriod(1);
+            }
+            self.active = false;
+        }
+    }
+}
+
+impl Drop for HighResTimer {
+    fn drop(&mut self) {
+        self.set_active(false);
+    }
+}
+
 struct LayeredSurface {
     mem_dc: HDC,
     bitmap: HBITMAP,
@@ -524,6 +555,7 @@ fn main() {
 
         let mut last_dot_pos = (init_pt.x, init_pt.y);
         let mut last_tick = Instant::now();
+        let mut hi_timer = HighResTimer::new();
         let mut running = true;
 
         while running {
@@ -804,6 +836,10 @@ fn main() {
                     controller.pos.y.round() as i32 - (CANVAS_SIZE as i32 * 64) / 100,
                 );
             }
+
+            // Dynamic 1ms Windows timer: active ONLY while the cat is awake & animating at 60 FPS!
+            // Releases timeEndPeriod(1) immediately when sleeping or paused -> full laptop battery savings!
+            hi_timer.set_active(!controller.paused && !controller.is_sleeping());
 
             // Message-pump-aware wait: NEVER block WH_MOUSE_LL with thread::sleep!
             // When paused, sleep with INFINITE until a tray message wakes us (0% CPU, 0ms mouse lag).
