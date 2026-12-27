@@ -721,6 +721,7 @@ pub fn render_cat(
         &pal,
         &spine_p,
         head_p,
+        &tail_p,
         &leg_proj,
         s,
         mask_ref,
@@ -984,11 +985,12 @@ fn draw_subtle_rims(
     pal: &Palette,
     spine_p: &[Projected],
     head_p: Projected,
+    tail_p: &[Projected],
     leg_proj: &[(Projected, Projected, Projected, f32)],
     s: f32,
     mask: Option<&Mask>,
 ) {
-    let rim_w = 1.35 * s;
+    let rim_w = 0.90 * s;
 
     let chest_p = spine_p[3];
     if head_p.depth > chest_p.depth + 2.5 && pose.roll_blend < 0.35 && pose.sleep_blend < 0.65 {
@@ -1000,6 +1002,24 @@ fn draw_subtle_rims(
         let a2 = if dir_x >= 0.0 { 1.15 } else { PI - 1.15 };
         let pt = |a: f32| (head_p.x + a.cos() * rx, head_p.y + a.sin() * ry);
         stroke_quad_masked(pixmap, pt(a0), pt(a1), pt(a2), rim_w, pal.rim, mask);
+    }
+
+    // Subtle sleeping loaf depth rim: softly outlines the tucked wrapped tail against the body
+    // from any viewing angle where the wrapped tail sits in front of or beside the curled torso!
+    if pose.sleep_blend > 0.35 && pose.roll_blend < 0.25 {
+        let mid_depth = spine_p[2].depth;
+        if tail_p[6].depth > mid_depth - 2.0 {
+            let inset_y = -2.2 * s;
+            stroke_quad_masked(
+                pixmap,
+                (tail_p[3].x, tail_p[3].y + inset_y),
+                (tail_p[6].x, tail_p[6].y + inset_y),
+                (tail_p[10].x, tail_p[10].y + inset_y),
+                rim_w * 0.85,
+                pal.rim,
+                mask,
+            );
+        }
     }
 
     let mid_depth = spine_p[2].depth;
@@ -1102,6 +1122,51 @@ fn draw_face(
                             None,
                         );
                     }
+                }
+                EyeMode::Drowsy(closeness) => {
+                    let c = closeness.clamp(0.0, 1.0);
+                    let lid_col = if pal.is_ring_eye { pal.eye_ring } else { pal.eye_pupil };
+                    if pal.is_ring_eye {
+                        fill_ellipse_rot(pixmap, ep.x, ep.y, rx, ry, eye_tilt, pal.eye_fill, None);
+                        stroke_ellipse_rot(pixmap, ep.x, ep.y, rx, ry, eye_tilt, 1.75 * s, pal.eye_ring);
+                    } else {
+                        fill_ellipse_rot(pixmap, ep.x, ep.y, rx, ry, eye_tilt, pal.eye_fill, None);
+                        fill_ellipse_rot(
+                            pixmap,
+                            ep.x,
+                            ep.y + 0.3 * s,
+                            rx * 0.62,
+                            ry * 0.72,
+                            eye_tilt,
+                            pal.eye_pupil,
+                            None,
+                        );
+                    }
+                    // Heavy drooping upper eyelid covering top portion of the eye
+                    let lid_y = ep.y - ry + (ry * 1.62) * c;
+                    let pad = 2.6 * s;
+                    let mut pb = PathBuilder::new();
+                    pb.move_to(ep.x - rx - pad, ep.y - ry - pad);
+                    pb.line_to(ep.x + rx + pad, ep.y - ry - pad);
+                    pb.line_to(ep.x + rx + pad, lid_y);
+                    pb.line_to(ep.x - rx - pad, lid_y);
+                    pb.close();
+                    if let Some(lid_path) = pb.finish() {
+                        let mut paint = Paint::default();
+                        paint.set_color(pal.fur);
+                        paint.anti_alias = true;
+                        pixmap.fill_path(&lid_path, &paint, FillRule::Winding, Transform::identity(), body_mask);
+                    }
+                    let half_w = rx * (1.02 - (c - 0.5).abs() * 0.22).clamp(0.76, 1.04);
+                    stroke_quad_masked(
+                        pixmap,
+                        (ep.x - half_w, lid_y),
+                        (ep.x, lid_y + c * 0.85 * s),
+                        (ep.x + half_w, lid_y),
+                        1.75 * s,
+                        lid_col,
+                        body_mask,
+                    );
                 }
                 EyeMode::Blink | EyeMode::Sleep => {
                     let arc_col = if pal.is_ring_eye { pal.eye_ring } else { pal.eye_pupil };
@@ -1624,13 +1689,13 @@ pub fn render_cursor_dot(size: u32, coat: Coat) -> Pixmap {
                     }
                 }
                 Coat::Black | Coat::White => {
-                    // Subtle curved inner depth rim just like the cat silhouette
+                    // Subtle curved inner depth rim just like the cat silhouette (1/3 thinner)
                     stroke_quad_masked(
                         &mut pm,
                         (c - 2.6 * s, c - 1.6 * s),
                         (c - 1.2 * s, c - 3.1 * s),
                         (c + 1.2 * s, c - 2.9 * s),
-                        0.95 * s,
+                        0.63 * s,
                         pal.rim,
                         Some(&mask),
                     );
@@ -1963,17 +2028,38 @@ mod snapshot_tests {
             snap(&tc, &format!("v16_lazy_tail_{f:02}"));
         }
 
-        // Verification Strip I: Sleep tucked motionless tail check (2 timestamps 2.5s apart)
+        // Verification Strip I: Full Going-to-Sleep Sequence (Sit -> Sphinx LieDown -> Drowsy -> Curled Sleep)
+        let mut seq_sheet = Pixmap::new(1280, 260).unwrap();
+        seq_sheet.fill(Color::from_rgba8(232, 235, 240, 255));
         let mut sc = CatController::new(start);
         sc.coat = Coat::Black;
         sc.scale = SCALE_LARGE;
-        sc.yaw = 0.55;
-        step(&mut sc, 6.0);
+        sc.yaw = 2.35; // Front-left 3/4 matching video!
+        sc.pos = start;
+        sc.cursor = start.add(Vec2::new(sc.yaw.cos() * 44.0, sc.yaw.sin() * 44.0));
+        let sample_times = [0.6_f32, 1.8, 2.22, 2.85, 3.25, 3.55, 3.85, 4.8];
+        let mut prev_t = 0.0_f32;
+        for (idx, &target_t) in sample_times.iter().enumerate() {
+            step(&mut sc, target_t - prev_t);
+            prev_t = target_t;
+            let mut tile = Pixmap::new(SIZE, SIZE).unwrap();
+            let pose = sc.evaluate_pose();
+            render_cat(&mut tile, &pose, sc.coat, sc.scale, false);
+            seq_sheet.draw_pixmap(
+                (idx as i32) * 160 - 80,
+                -40,
+                tile.as_ref(),
+                &tiny_skia::PixmapPaint::default(),
+                Transform::identity(),
+                None,
+            );
+        }
+        seq_sheet.save_png(out_dir().join("v19_sleep_sequence.png")).unwrap();
+
+        // Motionless sleeping tail check (2 timestamps 2.5s apart)
         let sleep_pose_a = sc.evaluate_pose();
-        snap(&sc, "v17_sleep_t0");
         step(&mut sc, 2.5);
         let sleep_pose_b = sc.evaluate_pose();
-        snap(&sc, "v17_sleep_t1");
         let max_tail_drift = sleep_pose_a
             .tail
             .iter()
@@ -1984,6 +2070,97 @@ mod snapshot_tests {
             max_tail_drift < 0.05,
             "Sleeping tail should stay still, but drifted by {max_tail_drift:.3}"
         );
+
+        // Verification Strip J: 8-Angle 360° Sleeping Showcase (0°, 45°, 90°, 135°, 180°, 225°, 270°, 315°)
+        let mut ang_sheet = Pixmap::new(1280, 260).unwrap();
+        ang_sheet.fill(Color::from_rgba8(232, 235, 240, 255));
+        for i in 0..8 {
+            let yaw = i as f32 * (PI * 0.25);
+            let mut ac = CatController::new(start);
+            ac.coat = Coat::Black;
+            ac.scale = SCALE_LARGE;
+            ac.yaw = yaw;
+            ac.pos = start;
+            ac.cursor = start.add(Vec2::new(yaw.cos() * 44.0, yaw.sin() * 44.0));
+            step(&mut ac, 5.2);
+            let mut tile = Pixmap::new(SIZE, SIZE).unwrap();
+            let pose = ac.evaluate_pose();
+            render_cat(&mut tile, &pose, ac.coat, ac.scale, false);
+            ang_sheet.draw_pixmap(
+                (i as i32) * 160 - 80,
+                -40,
+                tile.as_ref(),
+                &tiny_skia::PixmapPaint::default(),
+                Transform::identity(),
+                None,
+            );
+        }
+        ang_sheet.save_png(out_dir().join("v19_sleep_8angles.png")).unwrap();
+
+        // Combined Demo Verification Sheet:
+        // Row 1: Sleep transition sequence (8 beats)
+        // Row 2: 8 angles of sleeping cat (0°..315°)
+        // Row 3: 4 coats closeup (showing the 1/3 thinner grey shadow rim + cat-styled cursor dots)
+        let mut demo = Pixmap::new(1280, 760).unwrap();
+        demo.fill(Color::from_rgba8(236, 239, 244, 255));
+        demo.draw_pixmap(0, 0, seq_sheet.as_ref(), &tiny_skia::PixmapPaint::default(), Transform::identity(), None);
+        demo.draw_pixmap(0, 250, ang_sheet.as_ref(), &tiny_skia::PixmapPaint::default(), Transform::identity(), None);
+
+        // Row 3: Large closeup of Black Walk, Black Sit, White Meow, Calico Sleep + 4 dots
+        let row3_configs: [(Coat, &str); 4] = [
+            (Coat::Black, "walk"),
+            (Coat::Black, "sit"),
+            (Coat::Orange, "run"),
+            (Coat::Black, "sleep_big"),
+        ];
+        for (idx, &(coat, kind)) in row3_configs.iter().enumerate() {
+            let mut rc = CatController::new(start);
+            rc.coat = coat;
+            rc.scale = SCALE_XL;
+            match kind {
+                "walk" => {
+                    rc.yaw = 2.35;
+                    for _ in 0..14 {
+                        rc.on_mouse_move(rc.cursor.add(Vec2::new(-3.0, 3.0)));
+                        step(&mut rc, 0.016);
+                    }
+                }
+                "sit" => {
+                    rc.yaw = 0.65;
+                    rc.pos = start;
+                    rc.cursor = start.add(Vec2::new(rc.yaw.cos() * 44.0, rc.yaw.sin() * 44.0));
+                    step(&mut rc, 1.8);
+                }
+                "run" => {
+                    rc.yaw = 0.0;
+                    for _ in 0..24 {
+                        rc.on_mouse_move(rc.cursor.add(Vec2::new(12.0, 0.0)));
+                        step(&mut rc, 0.016);
+                    }
+                }
+                "sleep_big" => {
+                    rc.yaw = 0.55;
+                    rc.pos = start;
+                    rc.cursor = start.add(Vec2::new(rc.yaw.cos() * 44.0, rc.yaw.sin() * 44.0));
+                    step(&mut rc, 5.2);
+                }
+                _ => {}
+            }
+            let mut tile = Pixmap::new(SIZE, SIZE).unwrap();
+            let pose = rc.evaluate_pose();
+            render_cat(&mut tile, &pose, rc.coat, rc.scale, false);
+            demo.draw_pixmap(
+                (idx as i32) * 255 - 10,
+                475,
+                tile.as_ref(),
+                &tiny_skia::PixmapPaint::default(),
+                Transform::identity(),
+                None,
+            );
+        }
+        // Place the 4 cat-styled cursor dots (light + dark strip) on the right side of Row 3
+        demo.draw_pixmap(1015, 570, bg.as_ref(), &tiny_skia::PixmapPaint::default(), Transform::identity(), None);
+        demo.save_png(out_dir().join("v20_demo_verify.png")).unwrap();
 
         // Generate clean 4-coat showcase banner for README (assets/preview.png)
         let mut banner = Pixmap::new(1120, 320).unwrap();

@@ -167,16 +167,13 @@ pub fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Wrap angle into [-PI, PI].
+/// Wrap angle into [-PI, PI] in O(1) time (safe against non-finite values).
 #[inline]
-pub fn wrap_angle(mut a: f32) -> f32 {
-    while a > PI {
-        a -= 2.0 * PI;
+pub fn wrap_angle(a: f32) -> f32 {
+    if !a.is_finite() {
+        return 0.0;
     }
-    while a < -PI {
-        a += 2.0 * PI;
-    }
-    a
+    (a + PI).rem_euclid(2.0 * PI) - PI
 }
 
 /// Exponential smoothing factor for frame-rate independent damping.

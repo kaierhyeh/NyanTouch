@@ -33,14 +33,14 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, LoadCursorW, LoadIconW, MsgWaitForMultipleObjectsEx, PeekMessageW,
     PostQuitMessage, RegisterClassExW, SetForegroundWindow, SetWindowPos, SetWindowsHookExW,
     ShowWindow, TrackPopupMenu, UnhookWindowsHookEx, UpdateLayeredWindow, CS_HREDRAW, CS_VREDRAW,
-    CURSORINFO, HHOOK, HICON, HWND_TOPMOST, ICONINFO, IDC_APPSTARTING, IDC_WAIT, IDI_APPLICATION,
-    KBDLLHOOKSTRUCT, MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, MSLLHOOKSTRUCT,
-    MWMO_INPUTAVAILABLE, PM_REMOVE, QS_ALLINPUT, SWP_NOACTIVATE, SWP_NOSIZE, SW_HIDE,
-    SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RIGHTBUTTON, ULW_ALPHA, WH_KEYBOARD_LL,
-    WH_MOUSE_LL, WM_COMMAND, WM_DESTROY, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSKEYDOWN, WM_USER,
-    WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
+    CURSORINFO, HC_ACTION, HHOOK, HICON, HWND_TOPMOST, ICONINFO, IDC_APPSTARTING, IDC_WAIT,
+    IDI_APPLICATION, KBDLLHOOKSTRUCT, MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG,
+    MSLLHOOKSTRUCT, MWMO_INPUTAVAILABLE, PM_REMOVE, QS_ALLINPUT, SWP_NOACTIVATE, SWP_NOSIZE,
+    SW_HIDE, SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RIGHTBUTTON, ULW_ALPHA,
+    WH_KEYBOARD_LL, WH_MOUSE_LL, WM_COMMAND, WM_DESTROY, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUIT, WM_RBUTTONDOWN, WM_RBUTTONUP,
+    WM_SYSKEYDOWN, WM_USER, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
 };
 
 use crate::cat::{CatController, Coat, PawSide, SCALE_LARGE, SCALE_MEDIUM, SCALE_SMALL, SCALE_XL};
@@ -89,16 +89,24 @@ static CURRENT_SHOW_DOT: OnceLock<Mutex<bool>> = OnceLock::new();
 static CURRENT_MANUAL_LOAD: OnceLock<Mutex<bool>> = OnceLock::new();
 static CURRENT_SHOW_BONES: OnceLock<Mutex<bool>> = OnceLock::new();
 
+const MAX_QUEUED_EVENTS: usize = 2048;
+
 fn push_event(ev: InputEvent) {
     if let Some(m) = EVENTS.get() {
         if let Ok(mut q) = m.lock() {
-            q.push(ev);
+            // Bound queue length so leaving a modal menu open can never grow memory unbounded;
+            // always preserve control commands (MenuCmd / Quit).
+            if q.len() < MAX_QUEUED_EVENTS
+                || matches!(ev, InputEvent::MenuCmd(_) | InputEvent::Quit)
+            {
+                q.push(ev);
+            }
         }
     }
 }
 
 unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if code >= 0 {
+    if code == HC_ACTION as i32 && lparam.0 != 0 {
         let info = &*(lparam.0 as *const MSLLHOOKSTRUCT);
         match wparam.0 as u32 {
             WM_MOUSEMOVE => {
@@ -131,7 +139,7 @@ unsafe extern "system" fn keyboard_hook_proc(
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    if code >= 0 {
+    if code == HC_ACTION as i32 && lparam.0 != 0 {
         let msg = wparam.0 as u32;
         if msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN {
             let info = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
@@ -290,6 +298,7 @@ impl LayeredSurface {
         let mut bits_ptr: *mut c_void = std::ptr::null_mut();
         let bitmap = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits_ptr, None, 0)
             .expect("Failed to create DIBSection");
+        assert!(!bits_ptr.is_null(), "CreateDIBSection returned null pixel buffer");
         SelectObject(mem_dc, bitmap);
 
         Self {
@@ -301,7 +310,11 @@ impl LayeredSurface {
     }
 
     unsafe fn present(&mut self, hwnd: HWND, pixmap: &Pixmap, dst_x: i32, dst_y: i32) {
-        let byte_len = (self.size * self.size * 4) as usize;
+        let byte_len = (self.size as usize)
+            .checked_mul(self.size as usize)
+            .and_then(|n| n.checked_mul(4))
+            .expect("Surface dimensions overflow");
+        assert_eq!(pixmap.data().len(), byte_len, "Pixmap size mismatch");
         let dst = std::slice::from_raw_parts_mut(self.bits, byte_len);
         rgba_to_bgra(pixmap.data(), dst);
 
@@ -363,6 +376,11 @@ unsafe fn create_cat_tray_icon() -> Option<HICON> {
     let dc = CreateCompatibleDC(HDC::default());
     let mut bits_ptr: *mut c_void = std::ptr::null_mut();
     let hbm_color = CreateDIBSection(dc, &bmi, DIB_RGB_COLORS, &mut bits_ptr, None, 0).ok()?;
+    if bits_ptr.is_null() {
+        let _ = DeleteObject(hbm_color);
+        let _ = DeleteDC(dc);
+        return None;
+    }
     std::ptr::copy_nonoverlapping(bgra.as_ptr(), bits_ptr as *mut u8, bgra.len());
     let hbm_mask = CreateBitmap(size as i32, size as i32, 1, 1, None);
 
