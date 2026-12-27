@@ -5,9 +5,8 @@ use crate::math::{
     damp_angle, damp_spring, exp_alpha, lerp, smoothstep, solve_two_bone_ik, wrap_angle, Vec2, Vec3,
 };
 
-pub const SCALE_SMALL: f32 = 0.78;
-pub const SCALE_MEDIUM: f32 = 1.00;
 pub const SCALE_LARGE: f32 = 1.28;
+#[cfg(test)]
 pub const SCALE_XL: f32 = 1.62;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,6 +15,7 @@ pub enum Coat {
     Orange,
     White,
     Calico,
+    MaineCoon,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -446,7 +446,7 @@ impl CatController {
                     if pos.sub(self.pos).len() < 340.0 {
                         self.state = CatState::WakeStretch {
                             timer: 0.0,
-                            duration: 1.45,
+                            duration: 1.75,
                         };
                     } else {
                         self.state = CatState::Idle;
@@ -728,6 +728,8 @@ impl CatController {
         ) && !(matches!(self.state, CatState::Sleep) && self.sleep_blend > 0.60);
 
         let prev_vel = self.vel;
+        let prev_yaw = self.yaw;
+        let mut turned_yaw = false;
         if can_move {
             let lead_pos = self.cursor.add(self.cursor_vel.scale(0.065));
             let to_lead = lead_pos.sub(self.pos);
@@ -750,6 +752,7 @@ impl CatController {
 
                 let desired_yaw = to_lead.y.atan2(to_lead.x);
                 damp_angle(&mut self.yaw, &mut self.yaw_vel, desired_yaw, 18.0, dt);
+                turned_yaw = true;
             } else if dist < reach * 0.48 && self.cursor_vel.len() > 75.0 && !self.dragging_yarn {
                 let away = self.pos.sub(self.cursor).normalized();
                 let backup_vel = away.scale(125.0);
@@ -776,11 +779,13 @@ impl CatController {
                             9.8
                         };
                         damp_angle(&mut self.yaw, &mut self.yaw_vel, desired_yaw, turn_omega, dt);
+                        turned_yaw = true;
                     } else if self.idle_timer > 0.45 && matches!(self.state, CatState::Loading) {
                         let sin_y = self.yaw.sin();
                         if sin_y < 0.45 {
                             let preferred = if self.yaw.cos() >= 0.0 { 0.72 } else { PI - 0.72 };
                             damp_angle(&mut self.yaw, &mut self.yaw_vel, preferred, 4.2, dt);
+                            turned_yaw = true;
                         }
                     }
                 } else if self.idle_timer > 0.45 && matches!(self.state, CatState::Loading) {
@@ -790,6 +795,7 @@ impl CatController {
                     if sin_y < 0.45 {
                         let preferred = if self.yaw.cos() >= 0.0 { 0.72 } else { PI - 0.72 };
                         damp_angle(&mut self.yaw, &mut self.yaw_vel, preferred, 4.2, dt);
+                        turned_yaw = true;
                     }
                 }
             }
@@ -797,6 +803,15 @@ impl CatController {
             self.vel = self.vel.lerp(Vec2::default(), exp_alpha(10.0, dt));
             self.pos = self.pos.add(self.vel.scale(dt));
         }
+
+        // Always decay yaw_vel when not actively turning so pivot stepping can NEVER get stuck!
+        if !turned_yaw {
+            self.yaw_vel *= (-14.0 * dt).exp();
+            if self.yaw_vel.abs() < 0.02 {
+                self.yaw_vel = 0.0;
+            }
+        }
+        let actual_yaw_rate = wrap_angle(self.yaw - prev_yaw).abs() / dt;
 
         let speed = self.vel.len();
 
@@ -860,16 +875,16 @@ impl CatController {
         let mut target_pivot = 0.0_f32;
         match self.state {
             CatState::Idle => {
-                // Real in-place pivot stepping when turning around to face an orbiting cursor!
-                if self.yaw_vel.abs() > 0.32 {
-                    self.pivot_hold = 0.22;
+                // Real in-place pivot stepping driven strictly by ACTUAL rotation rate (zero endless marching!)
+                if actual_yaw_rate > 0.45 {
+                    self.pivot_hold = 0.16;
                     self.idle_timer = 0.0;
                 }
                 if self.pivot_hold > 0.0 {
                     self.pivot_hold = (self.pivot_hold - dt).max(0.0);
-                    target_pivot = (self.yaw_vel.abs() / 1.4).clamp(0.55, 1.0);
+                    target_pivot = (actual_yaw_rate / 1.5).clamp(0.45, 1.0);
                     self.gait_phase = (self.gait_phase
-                        + dt * (self.yaw_vel.abs() * 0.72).clamp(2.2, 4.2))
+                        + dt * (actual_yaw_rate * 0.72).clamp(2.2, 4.0))
                         % 1.0;
                 }
             }
@@ -961,10 +976,11 @@ impl CatController {
         let target_drowsy = if matches!(self.state, CatState::Sleep) {
             1.0
         } else if let Some(wu) = wake_u {
-            let groggy = (1.0 - smoothstep(0.0, 0.26, wu)) * 0.65;
-            let stretch_squint =
-                smoothstep(0.34, 0.50, wu) * (1.0 - smoothstep(0.70, 0.86, wu)) * 0.62;
-            groggy.max(stretch_squint)
+            // Beat 1: groggy wake; Beat 2-3: smooth transition into blissful happy eyes at peak stretch
+            let groggy = (1.0 - smoothstep(0.0, 0.24, wu)) * 0.65;
+            let pre_squint =
+                smoothstep(0.32, 0.45, wu) * (1.0 - smoothstep(0.72, 0.84, wu)) * 0.45;
+            groggy.max(pre_squint)
         } else if matches!(self.state, CatState::LieDown) {
             smoothstep(0.32, 0.90, lie_u)
         } else if matches!(self.state, CatState::Sit) && self.idle_timer > 2.02 && self.idle_timer < 2.40 {
@@ -1088,6 +1104,11 @@ impl CatController {
                 let u = (timer / duration).clamp(0.0, 1.0);
                 (u * PI).sin() * 0.28
             }
+            CatState::WakeStretch { timer, duration } => {
+                let u = (timer / duration).clamp(0.0, 1.0);
+                // Gently lift chin while chest lowers during the bow stretch for an organic S-curve!
+                smoothstep(0.24, 0.50, u) * (1.0 - smoothstep(0.72, 0.94, u)) * 0.22
+            }
             CatState::Sit | CatState::Loading => 0.08,
             CatState::LieDown | CatState::Sleep => -0.06 * self.sleep_blend,
             _ => 0.0,
@@ -1123,7 +1144,12 @@ impl CatController {
         let mut flop_roll = 0.0;
         let mut jump_y = 0.0;
         let mut roll_blend = 0.0;
-        let mut stretch_blend = 0.0_f32;
+        // 4-beat staggered organic WakeStretch wave channels (paw -> chest -> pelvis -> tail + peak hold)
+        let mut stretch_paw = 0.0_f32;
+        let mut stretch_chest = 0.0_f32;
+        let mut stretch_pelvis = 0.0_f32;
+        let mut stretch_tail = 0.0_f32;
+        let mut stretch_peak = 0.0_f32;
         let mut chest_rear_up = 0.0;
         let mut body_pitch_extra = 0.0;
         let mut flop_kick = 0.0_f32;
@@ -1367,8 +1393,21 @@ impl CatController {
             }
             CatState::WakeStretch { timer, duration } => {
                 let u = (timer / duration).clamp(0.0, 1.0);
-                // Iconic feline downward-dog bow stretch right after waking up!
-                stretch_blend = smoothstep(0.22, 0.44, u) * (1.0 - smoothstep(0.72, 0.94, u));
+                // Organic 4-beat feline wave:
+                // 1) Front paws slide forward first -> 2) Chest sinks & spine elongates ->
+                // 3) Pelvis rises high & tail curls over back -> 4) Peak bliss hold -> staggered stand-up!
+                stretch_paw = smoothstep(0.18, 0.44, u) * (1.0 - smoothstep(0.76, 0.96, u));
+                stretch_chest = smoothstep(0.24, 0.50, u) * (1.0 - smoothstep(0.72, 0.94, u));
+                stretch_pelvis = smoothstep(0.28, 0.54, u) * (1.0 - smoothstep(0.68, 0.90, u));
+                stretch_tail = smoothstep(0.32, 0.58, u) * (1.0 - smoothstep(0.70, 0.95, u));
+                stretch_peak = smoothstep(0.44, 0.54, u) * (1.0 - smoothstep(0.68, 0.78, u));
+                if stretch_peak > 0.52 {
+                    // Blissful satisfied curved eyes during peak stretch!
+                    eye_mode = EyeMode::Happy;
+                } else if u > 0.88 && u < 0.95 {
+                    // Natural relaxed finishing blink after standing back up
+                    eye_mode = EyeMode::Blink;
+                }
                 fx_zzz = 0.0;
             }
             CatState::Loading => {
@@ -1403,10 +1442,13 @@ impl CatController {
 
         // During Run, torso lowers sleekly into a low racing crouch (~16.5) with arched gathered spine!
         // During LieDown (Sphinx), chest & pelvis settle neatly onto the floor before curling into Sleep!
+        // Subtle organic muscle-tension breath pulse during peak stretch hold!
+        let stretch_pulse = (t * 9.5).sin() * 0.45 * stretch_peak;
+
         let pelvis_y = lerp(20.6, 11.4, sit);
         let pelvis_y = lerp(pelvis_y, 9.6, lie);
         let pelvis_y = lerp(pelvis_y, 9.2, sleep);
-        let pelvis_y = lerp(pelvis_y, 26.8, stretch_blend);
+        let pelvis_y = lerp(pelvis_y, 27.6 + stretch_pulse * 0.8, stretch_pelvis);
         let pelvis_y = lerp(pelvis_y, lerp(16.8, 15.2, run_extend), self.run_blend);
         let pelvis_y = (lerp(pelvis_y, 13.0, roll_blend) - swat_pelvis_drop)
             .max(8.2)
@@ -1418,7 +1460,7 @@ impl CatController {
         let chest_y = lerp(19.6, 22.8, sit);
         let chest_y = lerp(chest_y, 10.6, lie);
         let chest_y = lerp(chest_y, 9.6, sleep);
-        let chest_y = lerp(chest_y, 10.6, stretch_blend);
+        let chest_y = lerp(chest_y, 10.2 - stretch_pulse * 0.5, stretch_chest);
         let chest_y = lerp(chest_y, lerp(15.6, 17.4, run_extend), self.run_blend);
         let chest_y = (lerp(chest_y, 15.0, roll_blend) + chest_rear_up).max(9.0)
             + breath * (0.45 + sleep * 0.55)
@@ -1434,7 +1476,7 @@ impl CatController {
 
         let half_len = 13.2
             * body_stretch
-            * (1.0 + 0.22 * stretch_blend)
+            * (1.0 + 0.24 * stretch_chest + stretch_pulse * 0.015)
             * lerp(1.0, 0.56, sit)
             * lerp(1.0, 0.86, lie * (1.0 - sleep))
             * lerp(1.0, 0.70, sleep)
@@ -1451,11 +1493,11 @@ impl CatController {
             chest_y,
             curl_z * 0.34 + spine_turn_curve * 0.55 + catwalk_sway * 0.5 + track_lean_z * 0.55,
         );
-        // Subtle natural feline back dip at mid-spine; arches upward when gathered in Run (Frames 1 & 12)!
+        // Subtle natural feline back dip at mid-spine; deepens gracefully into a concave bow during stretch!
         let run_arch = self.run_blend * (1.0 - run_extend) * 3.2;
         let mid_y = (pelvis_y + chest_y) * 0.5
             - lerp(0.5, -2.5, sit)
-            - stretch_blend * 2.4
+            - stretch_chest * 3.2
             + lie * 0.6
             + sleep * 0.8
             + run_arch
@@ -1479,12 +1521,13 @@ impl CatController {
             lerp(9.9 + loaf_plump * 0.4, 9.6, roll_blend),
         ];
 
-        // Proud head rising cleanly above the chest; during LieDown stays up sphinx-style,
-        // then settles snugly down onto the tucked paws in Sleep while keeping ears cute & clear!
+        // Proud head rising cleanly above the chest; during WakeStretch glides forward & nestles
+        // low near the outstretched arms so head -> concave spine -> high rump forms a seamless S-curve!
         let head_x_off = lerp(lerp(5.8, 2.8, sit), 4.6, lie);
-        let head_x_off = lerp(head_x_off, 3.4, sleep);
+        let head_x_off = lerp(head_x_off, 3.4, sleep) + 3.4 * stretch_chest;
         let head_y_off = lerp(lerp(11.6, 12.6, sit), 9.2, lie);
         let head_y_off = lerp(head_y_off, 4.8, sleep);
+        let head_y_off = lerp(head_y_off, 7.2, stretch_chest);
         let head_stand = Vec3::new(
             half_len + swat_lunge_x + head_x_off,
             chest_y + head_y_off + breath * 0.3,
@@ -1497,27 +1540,33 @@ impl CatController {
         let head_ry = lerp(14.0, 13.0, roll_blend);
 
         // Wider & slightly shorter cute chubby cat ears!
-        // Keep ears clearly visible & cute even while sleeping (gentle relaxation instead of squashing)
+        // Maine Coon gets tall, majestic lynx-tipped ears (+4.4 height with pointed tufts)!
+        let is_mc = self.coat == Coat::MaineCoon;
+        let mc_ear_h = if is_mc { 4.4 } else { 0.0 };
+        let mc_ear_w = if is_mc { 0.8 } else { 0.0 };
         let ear_twitch = if (t * 0.9).sin() > 0.96 && sleep < 0.5 {
             (t * 28.0).sin() * 0.15
         } else {
             0.0
         };
-        let ear_sweep = -self.run_blend * (0.08 + run_extend * 0.24) - self.trot_blend * 0.08 - sleep * 0.06;
+        let ear_sweep = -self.run_blend * (0.08 + run_extend * 0.24)
+            - self.trot_blend * 0.08
+            - sleep * 0.06
+            - stretch_peak * 0.18;
         let ear_radii = [
-            lerp(6.4, 4.4, roll_blend),
-            lerp(4.9, 3.3, roll_blend),
+            lerp(6.4 + mc_ear_w * 0.5, 4.4, roll_blend),
+            lerp(4.9 + mc_ear_w * 0.3, 3.3, roll_blend),
             lerp(3.2, 2.0, roll_blend),
-            lerp(1.55, 1.0, roll_blend),
+            lerp(if is_mc { 1.15 } else { 1.55 }, 1.0, roll_blend),
         ];
 
         let make_ear = |side: f32| -> [Vec3; 4] {
             let s = side;
             let stand_pts = [
-                Vec3::new(1.0, 9.4, s * 7.6),
-                Vec3::new(0.4 + ear_sweep * 2.0, 15.2 - sleep * 0.5, s * 8.9),
-                Vec3::new(-0.2 + ear_sweep * 4.0, 20.4 - sleep * 0.9, s * (9.2 + ear_twitch * 2.5)),
-                Vec3::new(-0.8 + ear_sweep * 5.8, 24.2 - sleep * 1.2, s * (8.9 + ear_twitch * 3.8)),
+                Vec3::new(1.0, 9.4, s * (7.6 + mc_ear_w * 0.4)),
+                Vec3::new(0.4 + ear_sweep * 2.0, 15.2 + mc_ear_h * 0.25 - sleep * 0.5, s * (8.9 + mc_ear_w * 0.7)),
+                Vec3::new(-0.2 + ear_sweep * 4.0, 20.4 + mc_ear_h * 0.60 - sleep * 0.9, s * (9.2 + mc_ear_w * 1.1 + ear_twitch * 2.5)),
+                Vec3::new(-0.8 + ear_sweep * 5.8, 24.2 + mc_ear_h - sleep * 1.2, s * (8.9 + mc_ear_w * 1.6 + ear_twitch * 3.8)),
             ];
             let roll_pts = [
                 Vec3::new(-1.0, 8.0, s * 5.2),
@@ -1643,14 +1692,16 @@ impl CatController {
                 Vec3::new(base_x, base_y, base_z)
             };
 
-            if stretch_blend > 0.01 {
-                // Big bowing cat stretch: front paws slide far forward flat on ground, hind paws stay grounded under high hips!
-                let stretch_paw = if is_front {
-                    Vec3::new(half_len + 12.8, 3.4, side * 4.2)
+            if stretch_paw > 0.01 || stretch_pelvis > 0.01 {
+                // Organic staggered stretch: front paws slide far forward flat on floor FIRST;
+                // hind legs brace cleanly under the elevated hips!
+                if is_front {
+                    let stretch_pos = Vec3::new(half_len + 14.5, 3.3, side * 4.0);
+                    paw = paw.lerp(stretch_pos, stretch_paw);
                 } else {
-                    Vec3::new(-half_len - 1.2, 3.5, side * 6.0)
-                };
-                paw = paw.lerp(stretch_paw, stretch_blend);
+                    let stretch_pos = Vec3::new(-half_len - 1.5, 3.5, side * 5.8);
+                    paw = paw.lerp(stretch_pos, stretch_pelvis);
+                }
             }
 
             // Splay all four paws playfully upward into the air when flopped during Dizzy!
@@ -1692,10 +1743,18 @@ impl CatController {
 
             if is_front {
                 // Taller, graceful front legs emerging cleanly from high chest socket down to y=3.5!
-                // Elongate smoothly during WakeStretch so the outstretched front legs reach cleanly without kinking!
-                let mut l1 = lerp(8.4, 11.2, stretch_blend);
-                let mut l2 = lerp(8.4, 11.2, stretch_blend);
+                // During WakeStretch, tighten bone lengths to reach distance and drop elbow toward floor
+                // so the outstretched front legs glide straight & sleek along the ground!
+                let mut l1 = 8.4;
+                let mut l2 = 8.4;
                 let mut bend_dir = Vec3::new(-1.0, 0.2, side * 0.1);
+                if stretch_paw > 0.01 {
+                    let reach_dist = paw.sub(shoulder).len();
+                    let tight_stretch = (reach_dist * 0.515).max(8.4);
+                    l1 = lerp(l1, tight_stretch, stretch_paw);
+                    l2 = lerp(l2, tight_stretch, stretch_paw);
+                    bend_dir = bend_dir.lerp(Vec3::new(0.0, -1.0, side * 0.08), stretch_paw);
+                }
                 let (windup, strike) = if side < 0.0 { paw_swat_l } else { paw_swat_r };
                 let whip = if side < 0.0 { swat_whip_l } else { swat_whip_r };
                 let mut paw_tip_dir = Vec3::new(2.8, -0.3, 0.0);
@@ -1867,18 +1926,18 @@ impl CatController {
                 + run_flow * (0.06 + flex * 0.16)
                 + flex * 0.16;
             let sit_floor_arc = lerp(-0.45, 0.0, smoothstep(0.0, 0.45, frac));
-            let stretch_tail_arc = lerp(0.95, 2.05, smoothstep(0.0, 0.78, frac));
+            let stretch_tail_arc = lerp(1.05, 2.25, smoothstep(0.0, 0.80, frac));
             let base_arc = lerp(relaxed_arc, run_arc, self.run_blend);
             let base_arc = lerp(base_arc, sit_floor_arc, rest_floor);
-            let base_arc = lerp(base_arc, stretch_tail_arc, stretch_blend);
+            let base_arc = lerp(base_arc, stretch_tail_arc, stretch_tail);
             let base_arc = lerp(base_arc, snap_up_arc, swat_tail_snap_up);
             let soft_bob_ripple =
                 (self.tail_phase * 0.85 - frac * 3.2).cos() * (0.09 + flex * 0.22) * sleep_still * (1.0 - rest_floor * 0.85);
-            let lift_now = if rest_floor > 0.45 || swat_tail_snap_up > 0.3 || stretch_blend > 0.3 {
+            let lift_now = if rest_floor > 0.45 || swat_tail_snap_up > 0.3 || stretch_tail > 0.3 {
                 1.0
             } else {
                 let base_lift = (self.tail_lift - swat_tail_balance * 0.65).clamp(0.04, 1.02);
-                lerp(base_lift, 1.0, self.run_blend.max(rest_floor).max(stretch_blend))
+                lerp(base_lift, 1.0, self.run_blend.max(rest_floor).max(stretch_tail))
             };
             let awake_pitch = base_arc * lift_now * (1.0 - flop_kick * 0.85)
                 + soft_bob_ripple * (1.0 - self.run_blend * 0.30);

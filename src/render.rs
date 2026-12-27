@@ -65,6 +65,20 @@ fn palette_for(coat: Coat) -> Palette {
             sticker: Color::from_rgba8(44, 44, 50, 255),
             is_ring_eye: false,
         },
+        Coat::MaineCoon => Palette {
+            // Silver-ash tabby Maine Coon based on real reference photos:
+            // cool silver-grey coat, velvety charcoal-slate tabby stripes, snowy silver-white ruff & plume,
+            // olive-gold eyes with dark charcoal eyeliner!
+            fur: Color::from_rgba8(158, 163, 171, 255),
+            rim: Color::from_rgba8(106, 112, 122, 255),
+            stripe: Some(Color::from_rgba8(72, 76, 86, 255)),
+            patch: Some(Color::from_rgba8(238, 240, 244, 255)),
+            eye_ring: Color::from_rgba8(34, 36, 42, 255),
+            eye_fill: Color::from_rgba8(176, 192, 110, 255),
+            eye_pupil: Color::from_rgba8(20, 22, 24, 255),
+            sticker: Color::from_rgba8(246, 246, 243, 255),
+            is_ring_eye: false,
+        },
     }
 }
 
@@ -480,22 +494,45 @@ pub fn render_cat(
     let ear_r_p: Vec<Projected> = pose.ear_r.iter().map(|&p| proj(p)).collect();
     let tail_p: Vec<Projected> = pose.tail.iter().map(|&p| proj(p)).collect();
 
+    let is_mc = coat == Coat::MaineCoon;
     let mut torso_caps: Vec<TaperCapsule> = Vec::with_capacity(4);
     for i in 0..spine_p.len() - 1 {
+        // Maine Coon gets a plush fluffy lion ruff/chest mane (spine[3..4] fuller!)
+        let fluff_a = if is_mc {
+            match i {
+                0 => 1.06,
+                1 => 1.05,
+                2 => 1.06,
+                3 => 1.15,
+                _ => 1.16,
+            }
+        } else {
+            1.0
+        };
+        let fluff_b = if is_mc {
+            match i + 1 {
+                1 => 1.05,
+                2 => 1.06,
+                3 => 1.15,
+                _ => 1.16,
+            }
+        } else {
+            1.0
+        };
         torso_caps.push(TaperCapsule {
             ax: spine_p[i].x,
             ay: spine_p[i].y,
-            ra: pose.spine_radii[i] * s,
+            ra: pose.spine_radii[i] * fluff_a * s,
             bx: spine_p[i + 1].x,
             by: spine_p[i + 1].y,
-            rb: pose.spine_radii[i + 1] * s,
+            rb: pose.spine_radii[i + 1] * fluff_b * s,
         });
     }
 
     let head_ell = EllipsePrim {
         cx: head_p.x,
         cy: head_p.y,
-        rx: pose.head_rx * s,
+        rx: pose.head_rx * if is_mc { 1.05 } else { 1.0 } * s,
         ry: pose.head_ry * s,
     };
 
@@ -520,7 +557,7 @@ pub fn render_cat(
         let kn = proj(leg.knee);
         let pw = proj(leg.paw);
         let pt = proj(leg.paw_tip);
-        let r = leg.radius * s;
+        let r = leg.radius * if is_mc { 1.14 } else { 1.0 } * s;
         leg_proj.push((sh, kn, pt, r));
         if let Some(hock_3d) = leg.hock {
             // Real feline 4-node hind leg: hip -> stifle -> backward hock -> ankle -> forward paw tip!
@@ -587,10 +624,15 @@ pub fn render_cat(
     }
 
     // Sleek, graceful 12-point feline S-curve tail matching the purple bone chain!
+    // Maine Coon gets a huge, ultra-plush bottle-brush plume tail!
     let mut tail_caps: Vec<TaperCapsule> = Vec::with_capacity(11);
     let tail_n = (tail_p.len() - 1) as f32;
     let tail_r = |f: f32| -> f32 {
-        (4.35 - f * 2.25 + (f * PI).sin() * 0.25) * s
+        if is_mc {
+            (5.1 + (f * PI).sin() * 2.5 - f * 1.15) * s
+        } else {
+            (4.35 - f * 2.25 + (f * PI).sin() * 0.25) * s
+        }
     };
     for i in 0..tail_p.len() - 1 {
         let f0 = i as f32 / tail_n;
@@ -708,7 +750,10 @@ pub fn render_cat(
         &pal,
         &spine_p,
         head_p,
+        &ear_l_p,
+        &ear_r_p,
         &tail_p,
+        &leg_proj,
         origin,
         s,
         mask_ref,
@@ -728,7 +773,7 @@ pub fn render_cat(
     );
 
     // 6. Pass 5: 3D-Foreshortened Eyes & Clean Clipped Meow Mouth
-    draw_face(pixmap, pose, &pal, origin, s, mask_ref);
+    draw_face(pixmap, pose, coat, &pal, origin, s, mask_ref);
 
     // 7. Pass 6: Drag Yarn Ball + Thread, Loading Spinner, MEOW! Bubble, Purr Arcs, Zzz, Hearts, Stars, Impacts
     draw_fx(pixmap, pose, &spine_p, &leg_proj, origin, s, mask_ref);
@@ -820,7 +865,10 @@ fn draw_coat_markings(
     pal: &Palette,
     spine_p: &[Projected],
     head_p: Projected,
+    ear_l_p: &[Projected],
+    ear_r_p: &[Projected],
     tail_p: &[Projected],
+    leg_proj: &[(Projected, Projected, Projected, f32)],
     origin: Vec2,
     s: f32,
     mask: Option<&Mask>,
@@ -972,6 +1020,185 @@ fn draw_coat_markings(
                     orange,
                     mask,
                 );
+            }
+        }
+        Coat::MaineCoon => {
+            let Some(st) = pal.stripe else { return };
+            let Some(fluff) = pal.patch else { return };
+            let roll = pose.roll_blend;
+
+            // 1. Classic charcoal silver-tabby stripes along the back/flanks (drawn BEFORE white lion ruff!)
+            let back_indices = [(0, 1), (1, 2), (2, 3)];
+            for &(i0, i1) in &back_indices {
+                let p0 = spine_p[i0];
+                let p1 = spine_p[i1];
+                let mx = 0.5 * (p0.x + p1.x);
+                let my = 0.5 * (p0.y + p1.y);
+                let tx = p1.x - p0.x;
+                let ty = p1.y - p0.y;
+                let tlen = (tx * tx + ty * ty).sqrt().max(1.0);
+                let mut nx = ty / tlen;
+                let mut ny = -tx / tlen;
+                if roll > 0.25 {
+                    let wheel_c = spine_p[2];
+                    let to_out_x = mx - (wheel_c.x + head_p.x) * 0.5;
+                    let to_out_y = my - (wheel_c.y + head_p.y) * 0.5;
+                    if nx * to_out_x + ny * to_out_y < 0.0 {
+                        nx = -nx;
+                        ny = -ny;
+                    }
+                } else if ny > 0.0 {
+                    nx = -nx;
+                    ny = -ny;
+                }
+                let outer = if roll > 0.25 { 11.5 } else { 12.2 };
+                let inner = if roll > 0.25 { 2.0 } else { -3.5 };
+                let ax = mx + nx * outer * s;
+                let ay = my + ny * outer * s;
+                let cx = mx + nx * ((outer + inner) * 0.55) * s + (tx / tlen) * 1.4 * s;
+                let cy = my + ny * ((outer + inner) * 0.55) * s + (ty / tlen) * 1.4 * s;
+                let bx = mx + nx * inner * s;
+                let by = my + ny * inner * s;
+                stroke_quad_masked(pixmap, (ax, ay), (cx, cy), (bx, by), 2.15 * s, st, mask);
+            }
+
+            // 2. Lush snowy silver-white lion ruff / chest mane & soft underbelly (cleanly layered ON TOP!)
+            if roll < 0.45 {
+                let chest = spine_p[4];
+                fill_ellipse_rot(
+                    pixmap,
+                    chest.x,
+                    chest.y + 3.4 * s,
+                    10.6 * s,
+                    8.8 * s,
+                    0.0,
+                    fluff,
+                    mask,
+                );
+                fill_ellipse_rot(
+                    pixmap,
+                    spine_p[2].x,
+                    spine_p[2].y + 5.8 * s,
+                    9.0 * s,
+                    4.4 * s,
+                    0.0,
+                    Color::from_rgba8(224, 228, 234, 210),
+                    mask,
+                );
+            }
+
+            // 3. Plush snowy-white feathering along the giant bottle-brush tail + tidy charcoal tabby rings
+            if roll < 0.45 && pose.sleep_blend < 0.55 {
+                for i in 2..tail_p.len() - 1 {
+                    let p0 = tail_p[i - 1];
+                    let p1 = tail_p[i];
+                    stroke_line_masked(
+                        pixmap,
+                        p0.x,
+                        p0.y + 1.8 * s,
+                        p1.x,
+                        p1.y + 1.8 * s,
+                        5.2 * s,
+                        Color::from_rgba8(234, 238, 242, 225),
+                        mask,
+                    );
+                }
+                for i in (1..tail_p.len() - 1).step_by(2) {
+                    let p = tail_p[i];
+                    let prev = tail_p[i - 1];
+                    let dx = p.x - prev.x;
+                    let dy = p.y - prev.y;
+                    let len = (dx * dx + dy * dy).sqrt().max(1.0);
+                    let nx = -dy / len;
+                    let ny = dx / len;
+                    stroke_line_masked(
+                        pixmap,
+                        p.x - nx * 5.2 * s,
+                        p.y - ny * 5.2 * s,
+                        p.x + nx * 3.6 * s,
+                        p.y + ny * 3.6 * s,
+                        1.9 * s,
+                        st,
+                        mask,
+                    );
+                }
+            } else if pose.sleep_blend >= 0.55 {
+                // Peaceful snowy-white plume highlight along the tucked sleeping tail (zero clutter!)
+                stroke_quad_masked(
+                    pixmap,
+                    (tail_p[3].x, tail_p[3].y + 0.8 * s),
+                    (tail_p[6].x, tail_p[6].y + 0.8 * s),
+                    (tail_p[10].x, tail_p[10].y + 0.8 * s),
+                    4.2 * s,
+                    Color::from_rgba8(234, 238, 242, 220),
+                    mask,
+                );
+            }
+
+            // 4. Neat charcoal tabby wrist/leg bands on the fluffy snowshoe paws
+            if roll < 0.35 && pose.sleep_blend < 0.55 {
+                for &(sh, kn, pw, r) in leg_proj {
+                    let mx = 0.5 * (kn.x + pw.x);
+                    let my = 0.5 * (kn.y + pw.y);
+                    let dx = pw.x - sh.x;
+                    let dy = pw.y - sh.y;
+                    let len = dx.hypot(dy).max(1.0);
+                    let nx = -dy / len;
+                    let ny = dx / len;
+                    stroke_line_masked(
+                        pixmap,
+                        mx - nx * r * 0.65,
+                        my - ny * r * 0.65,
+                        mx + nx * r * 0.65,
+                        my + ny * r * 0.65,
+                        1.55 * s,
+                        st,
+                        mask,
+                    );
+                }
+            }
+
+            // 5. Tall dark lynx ear tips + fluffy white inner ear furnishings
+            for ear in [ear_l_p, ear_r_p] {
+                stroke_line_masked(
+                    pixmap,
+                    ear[2].x,
+                    ear[2].y,
+                    ear[3].x,
+                    ear[3].y,
+                    2.5 * s,
+                    Color::from_rgba8(56, 60, 68, 255),
+                    mask,
+                );
+                stroke_line_masked(
+                    pixmap,
+                    ear[0].x,
+                    ear[0].y,
+                    ear[2].x,
+                    ear[2].y,
+                    2.0 * s,
+                    Color::from_rgba8(238, 240, 244, 215),
+                    mask,
+                );
+            }
+
+            // 6. Signature silver-tabby face: snowy muzzle/chin, classic charcoal "M" forehead, cheek stripes
+            if let Some(muzzle) = head_pt(0.0, -0.34) {
+                fill_ellipse_rot(pixmap, muzzle.x, muzzle.y + 0.6 * s, 6.2 * s, 4.4 * s, 0.0, fluff, mask);
+            }
+            for az in [-0.26_f32, 0.0, 0.26] {
+                if let (Some(a), Some(b)) = (head_pt(az, 0.88), head_pt(az * 0.80, 0.36)) {
+                    stroke_line_masked(pixmap, a.x, a.y, b.x, b.y, 1.75 * s, st, mask);
+                }
+            }
+            for side in [-1.0_f32, 1.0] {
+                for row in [-0.10_f32, -0.26] {
+                    if let (Some(a), Some(b)) =
+                        (head_pt(side * 0.58, row), head_pt(side * 0.98, row + 0.05))
+                    {
+                        stroke_line_masked(pixmap, a.x, a.y, b.x, b.y, 1.65 * s, st, mask);
+                    }
+                }
             }
         }
         _ => {}
@@ -1144,6 +1371,7 @@ fn draw_subtle_rims(
 fn draw_face(
     pixmap: &mut Pixmap,
     pose: &CatRigPose,
+    coat: Coat,
     pal: &Palette,
     origin: Vec2,
     s: f32,
@@ -1201,6 +1429,19 @@ fn draw_face(
                             pal.eye_pupil,
                             None,
                         );
+                        if coat == Coat::MaineCoon {
+                            // Subtle dark charcoal eyeliner around olive-gold Maine Coon eyes!
+                            stroke_ellipse_rot(
+                                pixmap,
+                                ep.x,
+                                ep.y,
+                                rx,
+                                ry,
+                                eye_tilt,
+                                1.1 * s,
+                                pal.eye_ring,
+                            );
+                        }
                     }
                 }
                 EyeMode::Drowsy(closeness) => {
@@ -1300,6 +1541,23 @@ fn draw_face(
                     );
                 }
             }
+        }
+    }
+
+    // Cute tiny dark-outlined brick-rose nose on Maine Coon when mouth is closed
+    if coat == Coat::MaineCoon && pose.mouth_open <= 0.12 {
+        if let Some((np, facing)) = project_on_head(0.0, -0.22) {
+            let f = facing.clamp(0.45, 1.0);
+            fill_ellipse_rot(
+                pixmap,
+                np.x,
+                np.y,
+                2.0 * s * f,
+                1.45 * s,
+                0.0,
+                Color::from_rgba8(78, 48, 46, 255),
+                body_mask,
+            );
         }
     }
 
@@ -1764,6 +2022,40 @@ pub fn render_cursor_dot(size: u32, coat: Coat) -> Pixmap {
                             2.1 * s,
                             0.3,
                             orange,
+                            Some(&mask),
+                        );
+                    }
+                }
+                Coat::MaineCoon => {
+                    if let Some(fluff) = pal.patch {
+                        fill_ellipse_rot(
+                            &mut pm,
+                            c,
+                            c + 2.4 * s,
+                            3.6 * s,
+                            2.2 * s,
+                            0.0,
+                            fluff,
+                            Some(&mask),
+                        );
+                    }
+                    if let Some(st) = pal.stripe {
+                        stroke_quad_masked(
+                            &mut pm,
+                            (c - 2.3 * s, c - 3.6 * s),
+                            (c - 1.3 * s, c - 1.4 * s),
+                            (c - 1.8 * s, c + 0.5 * s),
+                            1.1 * s,
+                            st,
+                            Some(&mask),
+                        );
+                        stroke_quad_masked(
+                            &mut pm,
+                            (c + 1.3 * s, c - 3.6 * s),
+                            (c + 1.9 * s, c - 1.2 * s),
+                            (c + 1.1 * s, c + 0.8 * s),
+                            1.1 * s,
+                            st,
                             Some(&mask),
                         );
                     }
@@ -2344,14 +2636,131 @@ mod snapshot_tests {
         );
         piv_sheet.save_png(out_dir().join("v22_pivot_steps.png")).unwrap();
 
-        // Generate clean 4-coat showcase banner for README (assets/preview.png)
-        let mut banner = Pixmap::new(1120, 320).unwrap();
+        // Regression Test: micro mouse move -> cat MUST stop pivoting and transition cleanly to Sit!
+        let mut micro = CatController::new(start);
+        micro.yaw = 0.2;
+        micro.pos = start;
+        micro.cursor = start.add(Vec2::new(0.2_f32.cos() * 45.0, 0.2_f32.sin() * 45.0));
+        step(&mut micro, 0.2);
+        // Tiny nudge off-axis so cat turns slightly then stops
+        micro.on_mouse_move(start.add(Vec2::new(0.55_f32.cos() * 45.0, 0.55_f32.sin() * 45.0)));
+        step(&mut micro, 2.0);
+        assert!(
+            matches!(micro.state, crate::cat::CatState::Sit | crate::cat::CatState::LieDown),
+            "Cat marched in place endlessly after micro mouse move! state = {:?}",
+            micro.state
+        );
+
+        // Visual Verification N: Modern Rounded Popover Settings Panel (ZhTw & En side-by-side!)
+        let mut panel_demo = Pixmap::new(crate::panel::PANEL_W * 2 + 40, crate::panel::PANEL_H + 32).unwrap();
+        panel_demo.fill(Color::from_rgba8(226, 232, 240, 255));
+        for (idx, (lang, coat, scale)) in [
+            (crate::panel::Lang::ZhTw, Coat::MaineCoon, 1.28_f32),
+            (crate::panel::Lang::En, Coat::Black, 1.05_f32),
+        ]
+        .iter()
+        .enumerate()
+        {
+            let mut ppm = Pixmap::new(crate::panel::PANEL_W, crate::panel::PANEL_H).unwrap();
+            let pst = crate::panel::PanelState {
+                lang: *lang,
+                coat: *coat,
+                scale: *scale,
+                paused: false,
+                show_dot: true,
+                manual_load: false,
+                show_bones: false,
+                hover: crate::panel::PanelTarget::SizeSlider,
+                dragging_slider: false,
+            };
+            crate::panel::render_panel(&mut ppm, &pst);
+            panel_demo.draw_pixmap(
+                14 + (idx as i32) * (crate::panel::PANEL_W as i32 + 12),
+                16,
+                ppm.as_ref(),
+                &tiny_skia::PixmapPaint::default(),
+                Transform::identity(),
+                None,
+            );
+        }
+        panel_demo.save_png(out_dir().join("v24_panel_ui.png")).unwrap();
+
+        // Verification Strip M: Maine Coon (Silver Tabby) Showcase — 5 poses + matching cursor dot!
+        let mut mc_sheet = Pixmap::new(1120, 320).unwrap();
+        mc_sheet.fill(Color::from_rgba8(236, 239, 244, 255));
+        let mc_modes = ["idle34", "walk", "run", "meow", "sleep"];
+        for (idx, &mode) in mc_modes.iter().enumerate() {
+            let mut mc = CatController::new(start);
+            mc.coat = Coat::MaineCoon;
+            mc.scale = SCALE_LARGE;
+            match mode {
+                "idle34" => {
+                    mc.yaw = 0.68;
+                    mc.pos = start;
+                    mc.cursor = start.add(Vec2::new(mc.yaw.cos() * 44.0, mc.yaw.sin() * 44.0));
+                    step(&mut mc, 0.4);
+                }
+                "walk" => {
+                    mc.yaw = 0.0;
+                    for _ in 0..14 {
+                        mc.on_mouse_move(mc.cursor.add(Vec2::new(5.0, 0.0)));
+                        step(&mut mc, 0.016);
+                    }
+                }
+                "run" => {
+                    mc.yaw = PI;
+                    for _ in 0..24 {
+                        mc.on_mouse_move(mc.cursor.add(Vec2::new(-12.0, 0.0)));
+                        step(&mut mc, 0.016);
+                    }
+                }
+                "meow" => {
+                    mc.yaw = PI * 0.5;
+                    mc.pos = start;
+                    mc.cursor = start.add(Vec2::new(0.0, 44.0));
+                    mc.on_volume_key(true);
+                    step(&mut mc, 0.42);
+                }
+                "sleep" => {
+                    mc.yaw = 0.55;
+                    mc.pos = start;
+                    mc.cursor = start.add(Vec2::new(mc.yaw.cos() * 44.0, mc.yaw.sin() * 44.0));
+                    step(&mut mc, 5.2);
+                }
+                _ => {}
+            }
+            let mut tile = Pixmap::new(SIZE, SIZE).unwrap();
+            let pose = mc.evaluate_pose();
+            render_cat(&mut tile, &pose, mc.coat, mc.scale, false);
+            mc_sheet.draw_pixmap(
+                (idx as i32) * 210 - 20,
+                0,
+                tile.as_ref(),
+                &tiny_skia::PixmapPaint::default(),
+                Transform::identity(),
+                None,
+            );
+        }
+        // Add Maine Coon cursor dot on light & dark swatch in bottom-right corner
+        let mc_dot = render_cursor_dot(24, Coat::MaineCoon);
+        if let Some(dr) = tiny_skia::Rect::from_xywh(1040.0, 260.0, 64.0, 48.0) {
+            let mut dp = Paint::default();
+            dp.set_color(Color::from_rgba8(24, 26, 32, 255));
+            mc_sheet.fill_rect(dr, &dp, Transform::identity(), None);
+        }
+        mc_sheet.draw_pixmap(1060, 212, mc_dot.as_ref(), &tiny_skia::PixmapPaint::default(), Transform::identity(), None);
+        mc_sheet.draw_pixmap(1060, 272, mc_dot.as_ref(), &tiny_skia::PixmapPaint::default(), Transform::identity(), None);
+        mc_sheet.save_png(out_dir().join("v23_maine_coon_showcase.png")).unwrap();
+
+        // Generate clean 5-coat showcase banner for README (assets/preview.png)
+        let mut banner = Pixmap::new(1240, 320).unwrap();
         banner.fill(Color::from_rgba8(240, 242, 246, 255));
-        let card_configs: [(Coat, &str); 4] = [
+        let card_configs: [(Coat, &str); 5] = [
             (Coat::Black, "swat"),
             (Coat::Orange, "run"),
             (Coat::White, "meow"),
             (Coat::Calico, "sleep"),
+            (Coat::MaineCoon, "idle34"),
         ];
         for (idx, &(coat, mode)) in card_configs.iter().enumerate() {
             let mut cc = CatController::new(start);
@@ -2378,14 +2787,22 @@ mod snapshot_tests {
                 }
                 "sleep" => {
                     cc.yaw = 0.55;
-                    step(&mut cc, 6.0);
+                    cc.pos = start;
+                    cc.cursor = start.add(Vec2::new(cc.yaw.cos() * 44.0, cc.yaw.sin() * 44.0));
+                    step(&mut cc, 5.2);
+                }
+                "idle34" => {
+                    cc.yaw = 0.68;
+                    cc.pos = start;
+                    cc.cursor = start.add(Vec2::new(cc.yaw.cos() * 44.0, cc.yaw.sin() * 44.0));
+                    step(&mut cc, 0.4);
                 }
                 _ => {}
             }
             let mut tile = Pixmap::new(SIZE, SIZE).unwrap();
             let pose = cc.evaluate_pose();
             render_cat(&mut tile, &pose, cc.coat, cc.scale, false);
-            let x_off = (idx as i32) * 270 + 10;
+            let x_off = (idx as i32) * 235 - 15;
             banner.draw_pixmap(
                 x_off,
                 0,

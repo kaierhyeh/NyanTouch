@@ -5,7 +5,7 @@ A lightweight, clean-room procedural 2.5D sticker cat cursor overlay for Windows
 <p align="center">
   <img src="assets/preview.png" alt="Neko Cat Cursor Preview" width="90%" />
   <br/>
-  <em>Live Procedural Rendering: Four coats (Black, Orange Tabby, White, Calico) with real-time 2.5D IK physics and crisp sticker outlines.</em>
+  <em>Live Procedural Rendering: Five coats (Black, Orange Tabby, White, Calico, Silver Tabby Maine Coon) with real-time 2.5D IK physics and crisp sticker outlines.</em>
 </p>
 
 ## ✨ Features
@@ -16,7 +16,7 @@ A lightweight, clean-room procedural 2.5D sticker cat cursor overlay for Windows
   - 22° isometric projection with 4-node digitigrade feline limbs (analytic 2-Bone IK) and a 12-segment cascaded spring tail.
   - Real-time 2D SDF + Smooth-Min (`smin`) + Marching Squares contour extraction with Laplacian smoothing and fine die-cut sticker outlines.
   - **3-Tier Locomotion**: Smoothly transitions between 4-beat **Walk**, diagonal 2-beat **Brisk Trot**, and a dynamic bounding **Gallop (Run)** with fluid counterbalance tail waves.
-- **Four Coats & Four Sizes**: Switch live between **Black**, **Orange Tabby**, **White**, and **Calico**, in **Small**, **Medium**, **Large (default)**, or **XL**.
+- **Five Coats & Four Sizes**: Switch live between **Black**, **Orange Tabby**, **White**, **Calico**, and a fluffy **Silver Tabby Maine Coon** (complete with tall lynx-tipped ears, snowy lion ruff, olive-gold eyes, and plush bottle-brush tail), in **Small**, **Medium**, **Large (default)**, or **XL**.
 - **Cat-Styled Sticker Cursor Dot**: Precision hotspot indicator dot rendered in the exact same die-cut sticker style as your active cat coat (matching fur, stripes/patches, sticker border, and soft ground shadow) so it stays crisp on both light and dark backgrounds.
 - **Power-Saving Frame Pacing**: Runs at 60 FPS when active and automatically drops to ~20 FPS while curled up asleep, using only **~13 MB RAM**.
 - **Built-in Bone Visualizer**: Toggle **Show Bones** from the tray menu to inspect the live 5-color skeletal rig (head/ears, spine, left/right limbs, and 12-joint tail).
@@ -36,7 +36,7 @@ A lightweight, clean-room procedural 2.5D sticker cat cursor overlay for Windows
 | **Idle / Wake Up** | Sits down → lies in sphinx crouch → drowsy heavy eyelids → curls up asleep (`Zzz`); gently waking triggers a bowing **cat stretch** |
 
 ### System Tray Controls
-- **Left-Click Tray Icon**: Open the Settings menu (Coats, Sizes, Pause/Resume, Cursor Shadow Dot, Permanent Loading Preview, Show Bones, Exit).
+- **Left-Click Tray Icon**: Opens a modern rounded **Popover Settings Panel** with 5 visual coat preview buttons, a continuous **Size Slider (`60%–170%`)**, instant toggle switches (Sticker Cursor Dot, Preview Loading, Show Bones), EN / 繁中 language toggle, Pause/Resume, and Exit—stays open while previewing changes and auto-dismisses when clicking outside.
 - **Right-Click Tray Icon**: Instantly toggle **Pause / Resume** (hides or restores the cat and cursor dot in one click).
 
 ## 🚀 Download & Compilation <a href="#neko-desktop-cat-companion"><img align="right" height="30" src="https://img.shields.io/badge/-%E2%86%91_TOP-sienna?style=for-the-badge" alt="↑ TOP" /></a>
@@ -96,7 +96,7 @@ A black cat icon will appear in your Windows system tray (bottom-right). Single-
 <p align="center">
   <img src="assets/preview.png" alt="Neko 桌面貓咪游標預覽" width="90%" />
   <br/>
-  <em>即時程序化算繪：四種毛色（黑貓、橘貓、白貓、三花）搭配 2.5D 逆向運動學骨架與精緻貼紙細白邊。</em>
+  <em>即時程序化算繪：五種毛色（黑貓、橘貓、白貓、三花、銀虎斑緬因貓）搭配 2.5D 逆向運動學骨架與精緻貼紙細白邊。</em>
 </p>
 
 ## ✨ 核心特色
@@ -107,7 +107,7 @@ A black cat icon will appear in your Windows system tray (bottom-right). Single-
   - 22° 等角仰角投影、真實貓科 4 節點趾行式四肢（解析式 2-Bone IK）與 12 節三段串聯彈簧軟尾。
   - 即時 2D SDF + Smooth-Min（`smin`）+ Marching Squares 輪廓平滑化，呈現流暢有機的身體動態與細緻白邊。
   - **三段式自然步態**：隨滑鼠移動速度平滑切換四拍**慢走（Walk）**、對角二拍**快走（Trot）**與伸縮騰躍的**奔跑（Run）**，搭配自然流暢的平衡擺尾。
-- **四種毛色與四段尺寸**：可即時切換**黑貓**、**橘貓（虎斑）**、**白貓**與**三花**，並提供**小 / 中 / 大（預設）/ 特大**尺寸。
+- **五種毛色與四段尺寸**：可即時切換**黑貓**、**橘貓（虎斑）**、**白貓**、**三花**與超蓬鬆的**銀虎斑緬因貓（Maine Coon）**（具備高挑猞猁耳尖毛、雪白大圍脖、橄欖金雙眼與超蓬鬆毛刷大尾巴），並提供**小 / 中 / 大（預設）/ 特大**尺寸。
 - **貓咪同款貼紙游標定位點**：與目前毛色同步的 2.5D 貼紙圓點（同步毛色、虎斑/三花紋理、細白/深灰貼紙外框與柔和底影），在淺色與深色背景皆清晰俐落。
 - **自動省電降頻**：活動時維持流暢 60 FPS，捲曲睡著後自動降頻至 ~20 FPS，記憶體僅佔 **~13 MB**。
 - **內建骨架檢視模式（Show Bones）**：可從系統匣選單一鍵開啟 5 色骨架除錯疊層（綠：頭耳、黃：脊椎、紅/青：左右四肢、紫：12 節尾巴）。
@@ -127,8 +127,8 @@ A black cat icon will appear in your Windows system tray (bottom-right). Single-
 | **停止操作 / 叫醒** | 坐下 → 獅身人面趴伏 → 半睜瞌睡眼 → 任意角度捲曲熟睡（尾巴靜止並飄出 `Zzz`）；輕輕叫醒會先做可愛的**伸懶腰** |
 
 ### 系統匣縮圖操作
-- **左鍵點擊縮圖**：開啟完整設定選單（切換毛色、尺寸、暫停/繼續、游標底影開關、常駐載入預覽、顯示骨架、離開程式）。
-- **右鍵點擊縮圖**：一鍵直接**暫停 / 繼續**（快速隱藏或恢復貓咪與底影）。
+- **左鍵點擊縮圖**：彈出圓角**現代化設定卡片面板**，內含 5 顆視覺化毛色按鈕（可連續點擊即時試穿不自動關閉）、**無段大小滑動拉桿（`60%–170%`）**、貼紙定位點／常駐載入／顯示骨架開關、EN / 繁中語言即時切換，以及暫停與結束按鈕（點擊面板外部或按 `Esc` 自動收合）。
+- **右鍵點擊縮圖**：一鍵直接**暫停 / 繼續**（快速隱藏或恢復貓咪與定位點）。
 
 ## 🚀 下載與編譯 <a href="#neko-桌面貓咪游標"><img align="right" height="30" src="https://img.shields.io/badge/-%E2%86%91_TOP-sienna?style=for-the-badge" alt="↑ TOP" /></a>
 
