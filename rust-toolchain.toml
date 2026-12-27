@@ -1,0 +1,4 @@
+[toolchain]
+# 這個專案使用 GNU 工具鏈（自帶 MinGW 連結器，不需要 Visual Studio Build Tools）。
+# 之後若安裝了 MSVC Build Tools，可刪除此檔改回預設的 stable-x86_64-pc-windows-msvc。
+channel = "stable-x86_64-pc-windows-gnu"

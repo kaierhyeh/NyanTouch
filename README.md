@@ -1,0 +1,174 @@
+# Neko (Rust Cat Cursor) <a href="#neko-桌面貓咪游標"><img align="right" height="30" src="https://img.shields.io/badge/中文-sienna?style=for-the-badge" alt="中文" /></a>
+
+A lightweight, clean-room procedural 2.5D sticker cat cursor overlay for Windows written in **pure Rust** using **Win32 Layered Windows** and **`tiny-skia`**. Every frame is generated in real time from an articulated 3D skeleton, 2D Signed Distance Field (SDF) smooth-min blending, and Marching Squares contouring—requiring **zero external sprite sheets** and compiling into a single **~640 KB** executable.
+
+<p align="center">
+  <img src="assets/preview.png" alt="Neko Cat Cursor Preview" width="90%" />
+  <br/>
+  <em>Live Procedural Rendering: Four coats (Black, Orange Tabby, White, Calico) with real-time 2.5D IK physics and crisp sticker outlines.</em>
+</p>
+
+## ✨ Features
+
+- **Transparent & Click-Through Overlay**: Uses Win32 `UpdateLayeredWindow` with per-pixel alpha compositing (`WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST`), never blocking clicks on your desktop or apps.
+- **Global Input Awareness**: Uses low-level Win32 mouse (`WH_MOUSE_LL`) and keyboard (`WH_KEYBOARD_LL`) hooks plus Windows system cursor inspection (`GetCursorInfo`) to react seamlessly across all applications.
+- **100% Procedural 2.5D Sticker Engine**:
+  - 22° isometric projection with 4-node digitigrade feline limbs (analytic 2-Bone IK) and a 12-segment cascaded spring tail.
+  - Real-time 2D SDF + Smooth-Min (`smin`) + Marching Squares contour extraction with Laplacian smoothing and fine die-cut sticker outlines.
+  - **3-Tier Locomotion**: Smoothly transitions between 4-beat **Walk**, diagonal 2-beat **Brisk Trot**, and a dynamic bounding **Gallop (Run)** with fluid counterbalance tail waves.
+- **Four Coats & Four Sizes**: Switch live between **Black**, **Orange Tabby**, **White**, and **Calico**, in **Small**, **Medium**, **Large (default)**, or **XL**.
+- **Precision Cursor Hotspot Marker**: Subtle translucent ground-shadow dot with a soft light rim ring so you always know the exact pointer position on both light and dark backgrounds.
+- **Power-Saving Frame Pacing**: Runs at 60 FPS when active and automatically drops to ~20 FPS while curled up asleep, using only **~13 MB RAM**.
+- **Built-in Bone Visualizer**: Toggle **Show Bones** from the tray menu to inspect the live 5-color skeletal rig (head/ears, spine, left/right limbs, and 12-joint tail).
+
+## 🎮 Interactions & Controls <a href="#neko-rust-cat-cursor"><img align="right" height="30" src="https://img.shields.io/badge/-%E2%86%91_TOP-sienna?style=for-the-badge" alt="↑ TOP" /></a>
+
+| Input / Trigger | Cat Reaction |
+| :--- | :--- |
+| **Move Cursor** | Follows smoothly with Walk → Brisk Trot → Bounding Run |
+| **Left / Right / Middle Click** | Diagonal paw wind-up & ground slam with golden impact dashes (Left / Right / Both paws) |
+| **Hold Left Click & Drag** | Spawns a rolling red yarn ball connected by a dynamic curved thread |
+| **Mouse Wheel Scroll** | Continuous belly-curled somersault roll with smooth deceleration & landing |
+| **Gentle Shake (Near Cat)** | Trots in a happy tight circle with floating hearts & `(( ))` purr arcs |
+| **Hard Fast Shake** | Accelerating tail-chase circle → dizzy flop with kicking paws & orbiting stars |
+| **Volume Up / Down / Mute Keys** | Turns toward you with happy `∩ ∩` eyes, open fanged mouth, and a hand-drawn `MEOW!` / `...` bubble |
+| **System Loading Cursor** | Sits attentively with an 8-spoke white spinner projected onto its forehead |
+| **Idle** | Sits down briefly, then curls up into a loaf with a tucked, motionless tail and floating `Zzz` |
+
+### System Tray Controls
+- **Left-Click Tray Icon**: Open the Settings menu (Coats, Sizes, Pause/Resume, Cursor Shadow Dot, Permanent Loading Preview, Show Bones, Exit).
+- **Right-Click Tray Icon**: Instantly toggle **Pause / Resume** (hides or restores the cat and cursor dot in one click).
+
+## 🚀 Download & Compilation <a href="#neko-rust-cat-cursor"><img align="right" height="30" src="https://img.shields.io/badge/-%E2%86%91_TOP-sienna?style=for-the-badge" alt="↑ TOP" /></a>
+
+### Option 1: Pre-built Binary (Recommended)
+Download `rust-cat-cursor.exe` directly from the [GitHub Releases](../../releases) page and double-click to run—no installation or runtime dependencies required.
+
+### Option 2: Build from Source (Windows)
+This project pins `stable-x86_64-pc-windows-gnu` via `rust-toolchain.toml` (includes a bundled MinGW linker, so **Visual Studio C++ Build Tools are not required**).
+
+```powershell
+# 1. Install the minimal GNU toolchain (one-time setup)
+rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
+
+# 2. Build the optimized single-file Release binary
+cargo build --release
+
+# (Optional) Run snapshot verification tests -> target\snapshots\
+cargo test --release
+```
+
+## 🛠️ Usage
+
+```powershell
+.\target\release\rust-cat-cursor.exe
+```
+
+A black cat icon will appear in your Windows system tray (bottom-right). Single-instance protection prevents accidental duplicate launches.
+
+## 📊 Performance & Architecture <a href="#neko-rust-cat-cursor"><img align="right" height="30" src="https://img.shields.io/badge/-%E2%86%91_TOP-sienna?style=for-the-badge" alt="↑ TOP" /></a>
+
+- **Binary size**: ~640 KB (Release with LTO + strip, zero external assets)
+- **Memory footprint**: ~13 MB RAM
+- **SDF render time**: < 0.3 ms per frame on CPU (`tiny-skia`)
+- **Codebase structure**:
+  - `src/main.rs` — Win32 layered overlay windows, single-instance mutex, global input hooks, system tray UI, and frame loop.
+  - `src/cat.rs` — 3D articulated cat rig, state machine, locomotion gaits, IK solver integration, spring tail physics, and shake gesture detector.
+  - `src/render.rs` — 2D SDF evaluator, Smooth-Min blending, Marching Squares contour smoother, coat markings, facial expressions, VFX, and snapshot test suite.
+  - `src/math.rs` — `Vec2`/`Vec3` math, 22° isometric projection, analytic 2-Bone IK, and critically damped spring helpers.
+
+## 💡 Inspiration & License
+
+- **Inspiration**: Inspired by [Cat Cursor](https://www.catcursor.space/). All Rust code, 3D rig math, SDF renderer, and animations in this repository are an original, clean-room implementation written from scratch with no third-party assets or copied code.
+- **License**: Released under the [MIT License](LICENSE).
+
+
+<br/>
+
+---
+
+<br/>
+
+# Neko (桌面貓咪游標) <a href="#neko-rust-cat-cursor"><img align="right" height="30" src="https://img.shields.io/badge/-TOP-sienna?style=for-the-badge" alt="TOP" /></a>
+
+一款以 **純 Rust**、**Win32 Layered Window** 與 **`tiny-skia`** 從零打造的輕量級 Windows 桌面 2.5D 貼紙貓游標。所有畫面皆由 3D 骨架物理、2D 符號距離場（SDF）平滑融合與 Marching Squares 輪廓即時算繪而成，**不需要任何外部 Sprite 圖檔**，編譯後僅為單一 **~640 KB** 執行檔。
+
+<p align="center">
+  <img src="assets/preview.png" alt="Neko 桌面貓咪游標預覽" width="90%" />
+  <br/>
+  <em>即時程序化算繪：四種毛色（黑貓、橘貓、白貓、三花）搭配 2.5D 逆向運動學骨架與精緻貼紙細白邊。</em>
+</p>
+
+## ✨ 核心特色
+
+- **透明置頂、完全點擊穿透（Click-Through）**：採用 Win32 `UpdateLayeredWindow` 逐像素 Alpha 合成（`WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST`），完全不干擾桌面與任何軟體操作。
+- **全域滑鼠與按鍵互動**：透過 Win32 低階滑鼠鉤子（`WH_MOUSE_LL`）、鍵盤鉤子（`WH_KEYBOARD_LL`）與系統游標偵測（`GetCursorInfo`），在所有視窗上即時做出反應。
+- **100% 原創 2.5D 程序化貼紙引擎**：
+  - 22° 等角仰角投影、真實貓科 4 節點趾行式四肢（解析式 2-Bone IK）與 12 節三段串聯彈簧軟尾。
+  - 即時 2D SDF + Smooth-Min（`smin`）+ Marching Squares 輪廓平滑化，呈現流暢有機的身體動態與細緻白邊。
+  - **三段式自然步態**：隨滑鼠移動速度平滑切換四拍**慢走（Walk）**、對角二拍**快走（Trot）**與伸縮騰躍的**奔跑（Run）**，搭配自然流暢的平衡擺尾。
+- **四種毛色與四段尺寸**：可即時切換**黑貓**、**橘貓（虎斑）**、**白貓**與**三花**，並提供**小 / 中 / 大（預設）/ 特大**尺寸。
+- **精準游標定位底影**：淡雅的地面微影搭配灰白外環，無論在淺色或深色背景都能清楚辨識游標精確點擊點。
+- **自動省電降頻**：活動時維持流暢 60 FPS，捲曲睡著後自動降頻至 ~20 FPS，記憶體僅佔 **~13 MB**。
+- **內建骨架檢視模式（Show Bones）**：可從系統匣選單一鍵開啟 5 色骨架除錯疊層（綠：頭耳、黃：脊椎、紅/青：左右四肢、紫：12 節尾巴）。
+
+## 🎮 互動動作與操作方式 <a href="#neko-桌面貓咪游標"><img align="right" height="30" src="https://img.shields.io/badge/-%E2%86%91_TOP-sienna?style=for-the-badge" alt="↑ TOP" /></a>
+
+| 觸發方式 | 貓咪互動表現 |
+| :--- | :--- |
+| **移動滑鼠** | 自動追蹤游標，依速度切換 慢走 → 快走 → 奔跑 |
+| **左鍵 / 右鍵 / 中鍵點擊** | 大幅度斜向舉爪拍擊（左爪 / 右爪 / 雙爪），並向外綻放三道金黃拍擊線 |
+| **按住左鍵拖曳** | 出現滾動的紅色毛線球與動態彎曲紅毛線，貓咪一邊追一邊拍打 |
+| **滾動滑鼠滾輪** | 尾巴蜷曲收於腹部、原地連續翻滾並平順落地展開 |
+| **在貓咪附近輕柔來回搖晃** | 開心原地繞圈小跑，冒出粉紅愛心與 `(( ))` 呼嚕音波 |
+| **快速劇烈搖晃滑鼠** | 加速繞圈追尾巴後暈倒翻肚踢腳，頭頂旋轉金黃小星星 |
+| **按音量鍵（大聲 / 小聲 / 靜音）** | 轉頭露出開心彎眼 `∩ ∩` 與小尖牙張嘴，頭頂彈出手繪感 `MEOW!`（靜音顯示 `...`）氣泡 |
+| **系統載入中（漏斗 / 轉圈游標）** | 歪頭坐定，額頭上出現 8 瓣旋轉白色載入動畫 |
+| **停止操作（待機）** | 先乖巧坐下，接著捲成貓咪麵包呼呼大睡（尾巴緊貼身體不動並飄出 `Zzz`） |
+
+### 系統匣縮圖操作
+- **左鍵點擊縮圖**：開啟完整設定選單（切換毛色、尺寸、暫停/繼續、游標底影開關、常駐載入預覽、顯示骨架、離開程式）。
+- **右鍵點擊縮圖**：一鍵直接**暫停 / 繼續**（快速隱藏或恢復貓咪與底影）。
+
+## 🚀 下載與編譯 <a href="#neko-桌面貓咪游標"><img align="right" height="30" src="https://img.shields.io/badge/-%E2%86%91_TOP-sienna?style=for-the-badge" alt="↑ TOP" /></a>
+
+### 方式一：直接下載執行檔（最推薦）
+前往本專案的 [GitHub Releases](../../releases) 頁面下載 `rust-cat-cursor.exe`，雙擊即可直接執行，免安裝任何執行環境。
+
+### 方式二：從原始碼自行編譯（Windows）
+本專案透過 `rust-toolchain.toml` 固定使用 `stable-x86_64-pc-windows-gnu` 工具鏈（內建 MinGW 連結器，**不需安裝 Visual Studio Build Tools**）。
+
+```powershell
+# 1. 安裝輕量 GNU 工具鏈（僅需一次）
+rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal
+
+# 2. 編譯最佳化單一 Release 執行檔
+cargo build --release
+
+# （選用）執行多狀態渲染測試，輸出 PNG 預覽圖至 target\snapshots\
+cargo test --release
+```
+
+## 🛠️ 執行方式
+
+```powershell
+.\target\release\rust-cat-cursor.exe
+```
+
+啟動後 Windows 右下角系統匣會出現小黑貓縮圖（內建單一實例防呆機制，重複點擊不會開啟多隻重疊）。
+
+## 📊 效能與專案架構 <a href="#neko-桌面貓咪游標"><img align="right" height="30" src="https://img.shields.io/badge/-%E2%86%91_TOP-sienna?style=for-the-badge" alt="↑ TOP" /></a>
+
+- **執行檔大小**：約 640 KB（開啟 LTO 與 strip，無外部素材）
+- **記憶體佔用**：約 13 MB RAM
+- **單幀 SDF 算繪耗時**：CPU 端 < 0.3 ms（`tiny-skia`）
+- **檔案架構**：
+  - `src/main.rs` — Win32 透明分層視窗、單一實例互斥鎖、全域滑鼠/鍵盤鉤子、系統匣選單與主迴圈。
+  - `src/cat.rs` — 3D 骨架姿態運算、狀態機、三段步態、IK 四肢、串聯彈簧軟尾物理與手勢偵測器。
+  - `src/render.rs` — 2D SDF 場評估、Smooth-Min 融合、Marching Squares 輪廓平滑化、毛色花紋、表情、特效與快照測試。
+  - `src/math.rs` — `Vec2`/`Vec3` 向量運算、22° 正交投影、解析式 2-Bone IK 與臨界阻尼彈簧工具。
+
+## 💡 靈感來源與授權
+
+- **靈感來源**：本專案靈感啟發自 [Cat Cursor](https://www.catcursor.space/)。所有 Rust 原始碼、3D 骨架演算法、SDF 算繪器與動畫邏輯皆為從零獨立撰寫之原創實作，不含任何複製程式碼或外部圖檔。
+- **開源授權**：採用 [MIT License](LICENSE) 釋出。
