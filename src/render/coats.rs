@@ -1,7 +1,7 @@
 use tiny_skia::{Color, Mask, Pixmap};
 
-use crate::cat::{CatRigPose, Coat};
 use crate::math::{project, Projected, Vec2, Vec3};
+use crate::species::cat::{CatRigPose, Coat};
 
 use super::sdf::{fill_ellipse_rot, stroke_line_masked, stroke_quad_masked};
 use super::Palette;

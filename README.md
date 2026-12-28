@@ -1,4 +1,6 @@
-# にゃんタッチ (NyanTouch) <a href="#にゃんタッチ-nyantouch-桌面貓咪游標"><img align="right" height="30" src="https://img.shields.io/badge/中文-sienna?style=for-the-badge" alt="中文" /></a>
+<a id="top-en"></a>
+
+# にゃんタッチ (NyanTouch) <a href="#top-zh"><img align="right" height="30" src="https://img.shields.io/badge/中文-sienna?style=for-the-badge" alt="中文" /></a>
 
 <p align="center">
   <img src="assets/nyantouch_icon.png" alt="にゃんタッチ (NyanTouch) Icon" width="110" />
@@ -27,7 +29,7 @@ A lightweight, clean-room procedural 2.5D sticker cat companion for Windows writ
 - **Power-Saving Frame Pacing**: Runs at smooth 60 FPS (dynamic 1 ms multimedia timer only while awake & active) and automatically drops to ~20 FPS while curled up asleep, using only **~13 MB RAM**.
 - **Built-in Bone Visualizer**: Toggle **Show Bones** from the settings panel to inspect the live 5-color skeletal rig.
 
-## 🎮 Interactions & Controls
+## 🎮 Interactions & Controls <a href="#top-en"><img align="right" height="30" src="https://img.shields.io/badge/-%E2%86%91_TOP-sienna?style=for-the-badge" alt="↑ TOP" /></a>
 
 | Input / Trigger | Cat Reaction |
 | :--- | :--- |
@@ -45,7 +47,7 @@ A lightweight, clean-room procedural 2.5D sticker cat companion for Windows writ
 - **Left-Click Tray Paw Icon**: Opens the HiDPI rounded **Settings Panel** with 6 visual coat buttons, continuous **Size Slider (`60%–170%`)**, toggle switches (Sticker Cursor Dot, Preview Loading, Show Bones), EN / 繁中 language toggle, Pause/Resume, and Exit—stays open while previewing changes and auto-dismisses when clicking outside or pressing `Esc`.
 - **Right-Click Tray Paw Icon**: Instantly toggles **Pause / Resume** (hides or restores the cat and unhooks input hooks in one click).
 
-## 🚀 Download & Compilation
+## 🚀 Download & Compilation <a href="#top-en"><img align="right" height="30" src="https://img.shields.io/badge/-%E2%86%91_TOP-sienna?style=for-the-badge" alt="↑ TOP" /></a>
 
 ### Option 1: Pre-built Binary (Recommended)
 Download `NyanTouch.exe` directly from the [GitHub Releases](../../releases) page and double-click to run—no installation or runtime dependencies required.
@@ -72,7 +74,7 @@ cargo test --release
 
 A minimalist monochrome cat-paw icon will appear in your Windows system tray (bottom-right). Single-instance protection prevents accidental duplicate launches.
 
-## 📊 Performance, Architecture & Roadmap
+## 📊 Performance, Architecture & Roadmap <a href="#top-en"><img align="right" height="30" src="https://img.shields.io/badge/-%E2%86%91_TOP-sienna?style=for-the-badge" alt="↑ TOP" /></a>
 
 - **Binary size**: ~765 KB (Release with LTO + strip + embedded multi-size `.ico`, zero external runtime assets)
 - **Memory footprint**: ~13 MB RAM
@@ -80,12 +82,20 @@ A minimalist monochrome cat-paw icon will appear in your Windows system tray (bo
 - **Modular Codebase**:
   - `src/main.rs` — Thin entry point delegating to the active OS platform module.
   - `src/math.rs` — `Vec2`/`Vec3` math, 22° isometric projection, analytic 2-Bone IK, and critically damped springs.
-  - `src/cat/` — `mod.rs` (types), `gesture.rs` (purr/dizzy detector), `controller.rs` (state machine + world-space foot pinning), `pose.rs` (3D rig & animation evaluator).
-  - `src/render/` — `mod.rs` (SDF silhouette, cursor dot, monochrome paw icon & `.ico` encoder), `sdf.rs`, `coats.rs`, `face_fx.rs`, `tests.rs`.
-  - `src/ui/` — `mod.rs`, `panel.rs` (HiDPI rounded settings popover), `text.rs` (anti-aliased GDI text compositor).
+  - `src/species/` — `mod.rs` (`CompanionSpecies` trait for multi-animal extensibility) and `cat/` (`mod.rs`, `gesture.rs`, `controller.rs`, `pose.rs`).
+  - `src/render/` — `mod.rs` (cat renderer, cursor dot, paw stamp icon & `.ico` encoder), `sdf.rs` (shared 2D SDF / Marching Squares), `shadow.rs` (shared 2.5D dynamic planar shadow), `coats.rs`, `face_fx.rs`, `tests.rs`.
+  - `src/ui/` — `mod.rs`, `panel.rs` (HiDPI rounded settings popover), `text.rs` (3× supersampled anti-aliased GDI text compositor).
   - `src/platform/` — `mod.rs`, `surface.rs` (Win32 layered DIB & dynamic 1 ms timer), `windows.rs` (overlay windows, hooks, tray icon, main loop).
   - `build.rs` — Pure-Rust x86_64 COFF `.rsrc` resource builder embedding `assets/nyantouch.ico` into `NyanTouch.exe`.
-- **Roadmap**: See [TODO.md](TODO.md) for upcoming **macOS (Apple Silicon / Intel)** support and **new desktop animals** (Shark, Shiba/Corgi, Rabbit, Fox, Red Panda, Penguin, and more).
+- **Roadmap**: See [TODO.md](TODO.md) for **custom eyes & color picker**, **new desktop animals** (Shark, Red Panda, Round Sparrow), and **macOS** support.
+
+## 🗳️ Feedback & Vote for the Next Companion! <a href="#top-en"><img align="right" height="30" src="https://img.shields.io/badge/-%E2%86%91_TOP-sienna?style=for-the-badge" alt="↑ TOP" /></a>
+
+Help decide which animal joins **にゃんタッチ (NyanTouch)** next! (🦈 Shark, 🦝 Red Panda, 🐦 Round Sparrow, ⚡ Pikachu, 👻 Gengar, or write in your own idea!)
+
+<a href="https://docs.google.com/forms/d/e/1FAIpQLSdPlhnp1U6Bp3b0U8H_PR0P6GiR3KRGnDFbpUtwgbfQ4J6IoQ/viewform" target="_blank">
+  <img height="36" src="https://img.shields.io/badge/🗳️_Vote_Now_/_填寫問卷投票-sienna?style=for-the-badge" alt="Vote Now" />
+</a>
 
 ## 💡 Inspiration & License
 
@@ -99,7 +109,9 @@ A minimalist monochrome cat-paw icon will appear in your Windows system tray (bo
 
 <br/>
 
-# にゃんタッチ (NyanTouch 桌面貓咪游標) <a href="#にゃんタッチ-nyantouch"><img align="right" height="30" src="https://img.shields.io/badge/-TOP-sienna?style=for-the-badge" alt="TOP" /></a>
+<a id="top-zh"></a>
+
+# にゃんタッチ (NyanTouch 桌面貓咪游標) <a href="#top-en"><img align="right" height="30" src="https://img.shields.io/badge/EN-sienna?style=for-the-badge" alt="EN" /></a>
 
 <p align="center">
   <img src="assets/nyantouch_icon.png" alt="にゃんタッチ (NyanTouch) 圖示" width="110" />
@@ -128,7 +140,7 @@ A minimalist monochrome cat-paw icon will appear in your Windows system tray (bo
 - **動態省電降頻**：活動時自動啟用 1 ms 精準計時維持流暢 60 FPS，捲曲睡著後自動釋放並降頻至 ~20 FPS，記憶體僅佔 **~13 MB**。
 - **內建骨架檢視模式（Show Bones）**：可從設定面板一鍵開啟 5 色骨架除錯疊層（綠：頭耳、黃：脊椎、紅/青：左右四肢、紫：12 節尾巴）。
 
-## 🎮 互動動作與操作方式
+## 🎮 互動動作與操作方式 <a href="#top-zh"><img align="right" height="30" src="https://img.shields.io/badge/-%E2%86%91_TOP-sienna?style=for-the-badge" alt="↑ TOP" /></a>
 
 | 觸發方式 | 貓咪互動表現 |
 | :--- | :--- |
@@ -146,7 +158,7 @@ A minimalist monochrome cat-paw icon will appear in your Windows system tray (bo
 - **左鍵點擊黑白灰貓掌縮圖**：彈出自動 HiDPI 圓角**設定卡片面板**，內含 6 顆視覺化毛色按鈕（可連續點擊即時試穿不自動關閉）、**無段大小滑動拉桿（`60%–170%`）**、貼紙定位點／常駐載入／顯示骨架開關、EN / 繁中語言即時切換，以及暫停與結束按鈕（點擊面板外部或按 `Esc` 自動收合）。
 - **右鍵點擊縮圖**：一鍵直接**暫停 / 繼續**（快速隱藏或恢復貓咪與定位點）。
 
-## 🚀 下載與編譯
+## 🚀 下載與編譯 <a href="#top-zh"><img align="right" height="30" src="https://img.shields.io/badge/-%E2%86%91_TOP-sienna?style=for-the-badge" alt="↑ TOP" /></a>
 
 ### 方式一：直接下載執行檔（最推薦）
 前往本專案的 [GitHub Releases](../../releases) 頁面下載 `NyanTouch.exe`，雙擊即可直接執行，免安裝任何執行環境。
@@ -173,7 +185,7 @@ cargo test --release
 
 啟動後 Windows 右下角系統匣會出現極簡黑白灰貓掌縮圖（內建單一實例防呆機制，重複點擊不會開啟多隻重疊）。
 
-## 📊 效能、模組架構與未來規劃
+## 📊 效能、模組架構與未來規劃 <a href="#top-zh"><img align="right" height="30" src="https://img.shields.io/badge/-%E2%86%91_TOP-sienna?style=for-the-badge" alt="↑ TOP" /></a>
 
 - **執行檔大小**：約 765 KB（開啟 LTO、strip 並內嵌多尺寸 `.ico`，無外部執行期素材）
 - **記憶體佔用**：約 13 MB RAM
@@ -181,12 +193,20 @@ cargo test --release
 - **模組化原始碼架構**：
   - `src/main.rs` — 極簡程式進入點，呼叫對應作業系統平台模組。
   - `src/math.rs` — `Vec2`/`Vec3` 向量運算、22° 正交投影、解析式 2-Bone IK 與臨界阻尼彈簧工具。
-  - `src/cat/` — `mod.rs`（型別定義）、`gesture.rs`（呼嚕/搖暈手勢）、`controller.rs`（狀態機＋世界座標釘腳轉身）、`pose.rs`（3D 骨架與動作評估）。
-  - `src/render/` — `mod.rs`（SDF 輪廓、定位點、黑白灰貓掌向量圖示與 `.ico` 編碼器）、`sdf.rs`、`coats.rs`、`face_fx.rs`、`tests.rs`。
-  - `src/ui/` — `mod.rs`、`panel.rs`（HiDPI 圓角設定面板）、`text.rs`（反鋸齒 GDI 文字合成器）。
+  - `src/species/` — `mod.rs`（跨動物共用的 `CompanionSpecies` Trait 插件介面）與 `cat/`（`mod.rs`、`gesture.rs`、`controller.rs`、`pose.rs`）。
+  - `src/render/` — `mod.rs`（貓咪算繪、定位點、黑底白線肉球印章與 `.ico` 編碼器）、`sdf.rs`（共用 2D SDF／Marching Squares）、`shadow.rs`（共用 2.5D 動態柔邊底影）、`coats.rs`、`face_fx.rs`、`tests.rs`。
+  - `src/ui/` — `mod.rs`、`panel.rs`（HiDPI 圓角設定面板）、`text.rs`（3× 超採樣反鋸齒 GDI 文字合成器）。
   - `src/platform/` — `mod.rs`、`surface.rs`（Win32 分層 DIB 與動態 1 ms 計時器）、`windows.rs`（透明視窗、輸入鉤子、系統匣與主迴圈）。
   - `build.rs` — 純 Rust x86_64 COFF `.rsrc` 產生器，自動將 `assets/nyantouch.ico` 內嵌至 `NyanTouch.exe`。
-- **未來開發清單**：詳見 [TODO.md](TODO.md)（規劃 **Apple macOS 原生支援** 與 **更多桌面動物角色**：鯊魚、柴犬/柯基、兔兔、狐狸、小熊貓、企鵝等）。
+- **未來開發清單**：詳見 [TODO.md](TODO.md)（規劃 **眼睛與毛色深度客製化**、**新桌面動物角色**：鯊魚、小熊貓、球雀，以及 **Apple macOS 原生支援**）。
+
+## 🗳️ 回饋問卷與票選下一隻夥伴！ <a href="#top-zh"><img align="right" height="30" src="https://img.shields.io/badge/-%E2%86%91_TOP-sienna?style=for-the-badge" alt="↑ TOP" /></a>
+
+想知道你最希望 **にゃんタッチ (NyanTouch)** 下個版本加入哪隻桌面夥伴（🦈 鯊魚、🦝 小熊貓、🐦 球雀、⚡ 皮卡丘、👻 耿鬼，或自由填寫「其他」建議）！無須登入即可快速投票並查看即時結果摘要：
+
+<a href="https://docs.google.com/forms/d/e/1FAIpQLSdPlhnp1U6Bp3b0U8H_PR0P6GiR3KRGnDFbpUtwgbfQ4J6IoQ/viewform" target="_blank">
+  <img height="36" src="https://img.shields.io/badge/🗳️_立即票選下一隻夥伴-sienna?style=for-the-badge" alt="立即票選下一隻夥伴" />
+</a>
 
 ## 💡 靈感來源與授權
 

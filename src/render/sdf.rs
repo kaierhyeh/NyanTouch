@@ -6,7 +6,7 @@ use tiny_skia::{
 };
 
 #[derive(Clone, Copy)]
-pub(super) struct TaperCapsule {
+pub(crate) struct TaperCapsule {
     pub ax: f32,
     pub ay: f32,
     pub ra: f32,
@@ -36,7 +36,7 @@ impl TaperCapsule {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct EllipsePrim {
+pub(crate) struct EllipsePrim {
     pub cx: f32,
     pub cy: f32,
     pub rx: f32,
@@ -60,7 +60,7 @@ impl EllipsePrim {
 }
 
 #[inline]
-pub(super) fn smin(a: f32, b: f32, k: f32) -> f32 {
+pub(crate) fn smin(a: f32, b: f32, k: f32) -> f32 {
     if k <= 1e-4 {
         return a.min(b);
     }
@@ -68,7 +68,7 @@ pub(super) fn smin(a: f32, b: f32, k: f32) -> f32 {
     a.min(b) - h * h * k * 0.25
 }
 
-pub(super) fn marching_squares_path(
+pub(crate) fn marching_squares_path(
     field: &[f32],
     gw: usize,
     gh: usize,
@@ -240,7 +240,7 @@ pub(super) fn marching_squares_path(
     }
 }
 
-pub(super) fn fill_circle(pm: &mut Pixmap, x: f32, y: f32, r: f32, color: Color) {
+pub(crate) fn fill_circle(pm: &mut Pixmap, x: f32, y: f32, r: f32, color: Color) {
     if r <= 0.2 {
         return;
     }
@@ -252,7 +252,7 @@ pub(super) fn fill_circle(pm: &mut Pixmap, x: f32, y: f32, r: f32, color: Color)
     }
 }
 
-pub(super) fn fill_ellipse_rot(
+pub(crate) fn fill_ellipse_rot(
     pm: &mut Pixmap,
     cx: f32,
     cy: f32,
@@ -276,7 +276,7 @@ pub(super) fn fill_ellipse_rot(
     }
 }
 
-pub(super) fn stroke_ellipse_rot(
+pub(crate) fn stroke_ellipse_rot(
     pm: &mut Pixmap,
     cx: f32,
     cy: f32,
@@ -319,7 +319,7 @@ pub(super) fn stroke_ellipse_rot(
     }
 }
 
-pub(super) fn stroke_line_masked(
+pub(crate) fn stroke_line_masked(
     pm: &mut Pixmap,
     x0: f32,
     y0: f32,
@@ -346,7 +346,7 @@ pub(super) fn stroke_line_masked(
     }
 }
 
-pub(super) fn stroke_quad_masked(
+pub(crate) fn stroke_quad_masked(
     pm: &mut Pixmap,
     p0: (f32, f32),
     p1: (f32, f32),

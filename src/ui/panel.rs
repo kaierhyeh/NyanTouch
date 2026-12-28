@@ -2,7 +2,7 @@ use tiny_skia::{
     Color, FillRule, LineCap, LineJoin, Mask, Paint, Path, PathBuilder, Pixmap, Stroke, Transform,
 };
 
-use crate::cat::{Coat, SCALE_LARGE};
+use crate::species::cat::{Coat, SCALE_LARGE};
 
 use super::text::{draw_text, Align, FontFamily};
 

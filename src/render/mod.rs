@@ -1,6 +1,7 @@
 mod coats;
 mod face_fx;
-mod sdf;
+pub(crate) mod sdf;
+pub(crate) mod shadow;
 #[cfg(test)]
 mod tests;
 
@@ -10,8 +11,8 @@ use tiny_skia::{
     Color, FillRule, LineCap, LineJoin, Mask, Paint, Path, PathBuilder, Pixmap, Stroke, Transform,
 };
 
-use crate::cat::{CatRigPose, Coat};
 use crate::math::{project, Projected, Vec2, Vec3};
+use crate::species::cat::{CatRigPose, Coat};
 
 use self::coats::draw_coat_markings;
 use self::face_fx::{draw_bones_overlay, draw_face, draw_fx, draw_subtle_rims, draw_yarn_ball};
@@ -19,6 +20,7 @@ use self::sdf::{
     fill_circle, fill_ellipse_rot, marching_squares_path, smin, stroke_quad_masked, EllipsePrim,
     TaperCapsule,
 };
+use self::shadow::{draw_dynamic_planar_shadow, project_to_floor};
 
 pub(super) struct Palette {
     pub fur: Color,
@@ -105,25 +107,14 @@ pub(super) fn palette_for(coat: Coat) -> Palette {
     }
 }
 
-/// Renders a true 2.5D dynamic multi-layered soft planar shadow projected directly from the cat's
-/// 3D skeleton onto the ground plane (`y = 0`).
-/// Automatically stretches with raised mid-air paw swats, rotates across all 360° angles, elongates
-/// during bounding runs, and hugs the floor during sleep — with zero overlapping dark blotches!
-fn draw_dynamic_shadow(pixmap: &mut Pixmap, pose: &CatRigPose, origin: Vec2, s: f32) {
-    // Subtle overhead-left-front light direction casting shadow slightly right & forward-down
-    const LIGHT_DX: f32 = 0.25;
-    const LIGHT_DZ: f32 = 0.14;
-    let floor_pt = |p: Vec3| -> (f32, f32, f32) {
-        let h = p.y.max(0.0);
-        (p.x + h * LIGHT_DX, p.z + h * LIGHT_DZ, h)
-    };
-
+/// Projects the cat's 3D skeleton onto floor XZ capsules and delegates to the shared
+/// 2.5D multi-layered soft planar shadow engine (`shadow::draw_dynamic_planar_shadow`).
+fn draw_cat_dynamic_shadow(pixmap: &mut Pixmap, pose: &CatRigPose, origin: Vec2, s: f32) {
     let mut caps: Vec<TaperCapsule> = Vec::with_capacity(28);
 
-    // 1. Torso spine projected onto ground XZ
     for i in 0..pose.spine.len() - 1 {
-        let (ax, az, ha) = floor_pt(pose.spine[i]);
-        let (bx, bz, hb) = floor_pt(pose.spine[i + 1]);
+        let (ax, az, ha) = project_to_floor(pose.spine[i]);
+        let (bx, bz, hb) = project_to_floor(pose.spine[i + 1]);
         let att_a = 1.0 / (1.0 + ha * 0.012);
         let att_b = 1.0 / (1.0 + hb * 0.012);
         caps.push(TaperCapsule {
@@ -136,8 +127,7 @@ fn draw_dynamic_shadow(pixmap: &mut Pixmap, pose: &CatRigPose, origin: Vec2, s: 
         });
     }
 
-    // 2. Head projected onto ground XZ
-    let (hx, hz, hh) = floor_pt(pose.head);
+    let (hx, hz, hh) = project_to_floor(pose.head);
     let head_r = pose.head_rx * 0.78 / (1.0 + hh * 0.014);
     caps.push(TaperCapsule {
         ax: hx,
@@ -148,46 +138,23 @@ fn draw_dynamic_shadow(pixmap: &mut Pixmap, pose: &CatRigPose, origin: Vec2, s: 
         rb: head_r,
     });
 
-    // 3. All 4 limbs projected onto ground XZ (including outstretched mid-air clicking paws!)
     for leg in &pose.legs {
-        let (sx, sz, sh) = floor_pt(leg.shoulder);
-        let (kx, kz, kh) = floor_pt(leg.knee);
-        let (px, pz, ph) = floor_pt(leg.paw);
-        let (tx, tz, th) = floor_pt(leg.paw_tip);
+        let (sx, sz, sh) = project_to_floor(leg.shoulder);
+        let (kx, kz, kh) = project_to_floor(leg.knee);
+        let (px, pz, ph) = project_to_floor(leg.paw);
+        let (tx, tz, th) = project_to_floor(leg.paw_tip);
         let att = |h: f32| 1.0 / (1.0 + h * 0.022);
         let r = leg.radius * 0.92;
-        caps.push(TaperCapsule {
-            ax: sx,
-            ay: sz,
-            ra: r * att(sh),
-            bx: kx,
-            by: kz,
-            rb: r * 0.90 * att(kh),
-        });
-        caps.push(TaperCapsule {
-            ax: kx,
-            ay: kz,
-            ra: r * 0.90 * att(kh),
-            bx: px,
-            by: pz,
-            rb: r * 0.92 * att(ph),
-        });
-        caps.push(TaperCapsule {
-            ax: px,
-            ay: pz,
-            ra: r * 0.92 * att(ph),
-            bx: tx,
-            by: tz,
-            rb: r * 0.85 * att(th),
-        });
+        caps.push(TaperCapsule { ax: sx, ay: sz, ra: r * att(sh), bx: kx, by: kz, rb: r * 0.90 * att(kh) });
+        caps.push(TaperCapsule { ax: kx, ay: kz, ra: r * 0.90 * att(kh), bx: px, by: pz, rb: r * 0.92 * att(ph) });
+        caps.push(TaperCapsule { ax: px, ay: pz, ra: r * 0.92 * att(ph), bx: tx, by: tz, rb: r * 0.85 * att(th) });
     }
 
-    // 4. Tail shadow projected gently onto ground XZ (skip during tight somersault roll)
     if pose.roll_blend < 0.55 {
         for i in (0..pose.tail.len() - 1).step_by(2) {
-            let (ax, az, ha) = floor_pt(pose.tail[i]);
+            let (ax, az, ha) = project_to_floor(pose.tail[i]);
             let next_i = (i + 2).min(pose.tail.len() - 1);
-            let (bx, bz, hb) = floor_pt(pose.tail[next_i]);
+            let (bx, bz, hb) = project_to_floor(pose.tail[next_i]);
             let f = i as f32 / 11.0;
             let tr = (3.0 - f * 1.4).max(1.2);
             caps.push(TaperCapsule {
@@ -201,87 +168,18 @@ fn draw_dynamic_shadow(pixmap: &mut Pixmap, pose: &CatRigPose, origin: Vec2, s: 
         }
     }
 
-    // Tight world-XZ AABB for ultra-fast coarse SDF grid (~0.04 ms!)
-    let mut min_x = f32::INFINITY;
-    let mut max_x = f32::NEG_INFINITY;
-    let mut min_z = f32::INFINITY;
-    let mut max_z = f32::NEG_INFINITY;
-    for c in &caps {
-        min_x = min_x.min(c.ax - c.ra).min(c.bx - c.rb);
-        max_x = max_x.max(c.ax + c.ra).max(c.bx + c.rb);
-        min_z = min_z.min(c.ay - c.ra).min(c.by - c.rb);
-        max_z = max_z.max(c.ay + c.ra).max(c.by + c.rb);
-    }
-
-    let pad = 22.0_f32;
-    let x0 = (min_x - pad).floor();
-    let z0 = (min_z - pad).floor();
-    let x1 = (max_x + pad).ceil();
-    let z1 = (max_z + pad).ceil();
-
-    let step = 3.0_f32;
-    let gw = (((x1 - x0) / step).ceil() as usize + 2).max(4);
-    let gh = (((z1 - z0) / step).ceil() as usize + 2).max(4);
-
-    let mut field = vec![1000.0_f32; gw * gh];
-    for gy in 0..gh {
-        let pz = z0 + gy as f32 * step;
-        let row = gy * gw;
-        for gx in 0..gw {
-            let px = x0 + gx as f32 * step;
-            let mut d = 1000.0_f32;
-            for c in &caps {
-                d = smin(d, c.dist(px, pz), 6.0);
-            }
-            field[row + gx] = d;
-        }
-    }
-
-    // Affine projection from flat world XZ floor (y = 0) straight to isometric 22° screen space!
-    let sin_e = crate::math::ELEVATION_RAD.sin();
-    let shadow_xf = Transform::from_scale(s, s * sin_e).post_translate(origin.x, origin.y + 3.2 * s);
-    let hop_fade = pose.shadow_scale.clamp(0.55, 1.10);
-
-    // 6 smooth concentric penumbra shadow bands (uniform per-band fill -> ZERO joint overlap artifacts!)
-    let bands: [(f32, f32); 6] = [
-        (13.5, 0.015),
-        (9.5, 0.020),
-        (6.0, 0.025),
-        (3.0, 0.030),
-        (0.5, 0.033),
-        (-2.2, 0.035),
-    ];
-    for &(iso, base_a) in &bands {
-        if let Some(path) = marching_squares_path(&field, gw, gh, x0, z0, step, iso) {
-            let mut paint = Paint::default();
-            let a = (base_a * hop_fade).clamp(0.0, 1.0);
-            paint.set_color(Color::from_rgba(0.0, 0.0, 0.0, a).unwrap_or(Color::TRANSPARENT));
-            paint.anti_alias = true;
-            pixmap.fill_path(&path, &paint, FillRule::Winding, shadow_xf, None);
-        }
-    }
-
-    // Crisp soft contact AO directly beneath grounded paws (y < 6.5) so feet feel truly planted!
+    let mut contacts: Vec<(Vec3, f32)> = Vec::with_capacity(4);
     if pose.roll_blend < 0.35 && pose.sleep_blend < 0.70 {
         for leg in &pose.legs {
             let h = leg.paw.y.max(0.0);
             if h < 6.5 {
-                let contact = (1.0 - (h - 3.0).max(0.0) / 3.5).clamp(0.0, 1.0);
-                let cp = project(Vec3::new(leg.paw.x, 0.0, leg.paw.z), origin, s);
-                let a = (0.075 * contact * (1.0 - pose.roll_blend)).clamp(0.0, 1.0);
-                fill_ellipse_rot(
-                    pixmap,
-                    cp.x,
-                    cp.y + 2.4 * s,
-                    5.6 * s,
-                    2.6 * s,
-                    0.0,
-                    Color::from_rgba(0.0, 0.0, 0.0, a).unwrap_or(Color::TRANSPARENT),
-                    None,
-                );
+                let contact = (1.0 - (h - 3.0).max(0.0) / 3.5).clamp(0.0, 1.0) * (1.0 - pose.roll_blend);
+                contacts.push((leg.paw, contact));
             }
         }
     }
+
+    draw_dynamic_planar_shadow(pixmap, &caps, &contacts, origin, s, pose.shadow_scale);
 }
 
 pub fn render_cat(
@@ -301,8 +199,8 @@ pub fn render_cat(
 
     let proj = |p: Vec3| project(p, origin, s);
 
-    // 1. Real-time 2.5D dynamic soft planar ground shadow projected from the 3D skeleton!
-    draw_dynamic_shadow(pixmap, pose, origin, s);
+    // 1. Shared 2.5D dynamic soft planar ground shadow projected from the 3D skeleton!
+    draw_cat_dynamic_shadow(pixmap, pose, origin, s);
 
     let spine_p: Vec<Projected> = pose.spine.iter().map(|&p| proj(p)).collect();
     let head_p = proj(pose.head);

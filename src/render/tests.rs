@@ -3,8 +3,9 @@ use std::f32::consts::PI;
 use tiny_skia::{Color, Paint, Pixmap, Transform};
 
 use super::{encode_ico, render_cat, render_paw_icon};
-use crate::cat::{CatController, CatState, Coat, PawSide, SCALE_LARGE, SCALE_XL};
 use crate::math::Vec2;
+use crate::species::cat::{CatController, CatState, Coat, SCALE_LARGE, SCALE_XL};
+use crate::species::{CompanionSpecies, PawSide, SpeciesKind};
 use crate::ui::{render_panel, Lang, PanelState, PanelTarget, PANEL_H, PANEL_W};
 
 const SIZE: u32 = 320;
@@ -508,4 +509,46 @@ fn verify_gaze_stamp_and_dynamic_shadow() {
         );
     }
     sheet.save_png(out_dir().join("v32_dynamic_shadow_and_gaze.png")).unwrap();
+}
+
+#[test]
+fn companion_species_trait_object_safety() {
+    let start = Vec2::new(400.0, 400.0);
+    let mut pet: Box<dyn CompanionSpecies> = Box::new(CatController::new(start));
+
+    assert_eq!(pet.kind(), SpeciesKind::Cat);
+    assert!(!pet.paused());
+    assert!(pet.show_dot());
+    assert!(!pet.show_bones());
+
+    pet.set_scale(1.35);
+    assert!((pet.scale() - 1.35).abs() < 1e-4);
+
+    pet.on_mouse_move(start.add(Vec2::new(60.0, 20.0)));
+    pet.on_left_down();
+    pet.update(0.016);
+    pet.on_left_up();
+    pet.on_click(PawSide::Right);
+    pet.update(0.016);
+    pet.on_wheel(-120);
+    pet.update(0.016);
+    pet.on_volume_key(true);
+    pet.update(0.016);
+    pet.set_system_loading(false);
+
+    let mut pm = Pixmap::new(SIZE, SIZE).unwrap();
+    pet.render(&mut pm);
+    let opaque = pm.data().chunks_exact(4).filter(|p| p[3] > 0).count();
+    assert!(opaque > 500, "Polymorphic render drew too few pixels: {opaque}");
+
+    let dot = pet.render_cursor_dot(24);
+    let dot_opaque = dot.data().chunks_exact(4).filter(|p| p[3] > 0).count();
+    assert!(dot_opaque > 30, "Polymorphic cursor dot drew too few pixels: {dot_opaque}");
+
+    pet.set_paused(true);
+    assert!(pet.paused());
+    pet.set_show_dot(false);
+    assert!(!pet.show_dot());
+    pet.set_show_bones(true);
+    assert!(pet.show_bones());
 }

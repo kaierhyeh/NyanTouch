@@ -2,8 +2,8 @@ use std::f32::consts::PI;
 
 use tiny_skia::{Color, FillRule, Mask, Paint, PathBuilder, Pixmap, Transform};
 
-use crate::cat::{CatRigPose, Coat, EyeMode};
 use crate::math::{project, Projected, Vec2, Vec3};
+use crate::species::cat::{CatRigPose, Coat, EyeMode};
 
 use super::sdf::{
     fill_circle, fill_ellipse_rot, stroke_ellipse_rot, stroke_line_masked, stroke_quad_masked,

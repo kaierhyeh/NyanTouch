@@ -3,8 +3,13 @@ mod gesture;
 mod pose;
 
 pub use controller::CatController;
+pub use super::PawSide;
+
+use tiny_skia::Pixmap;
 
 use crate::math::{Vec2, Vec3};
+use crate::render::{render_cat, render_cursor_dot};
+use super::{CompanionSpecies, SpeciesKind};
 
 pub const SCALE_LARGE: f32 = 1.28;
 #[cfg(test)]
@@ -27,11 +32,91 @@ impl Coat {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PawSide {
-    Left,
-    Right,
-    Both,
+impl CompanionSpecies for CatController {
+    fn kind(&self) -> SpeciesKind {
+        SpeciesKind::Cat
+    }
+
+    fn pos(&self) -> Vec2 {
+        self.pos
+    }
+
+    fn scale(&self) -> f32 {
+        self.scale
+    }
+
+    fn set_scale(&mut self, scale: f32) {
+        self.scale = scale;
+    }
+
+    fn paused(&self) -> bool {
+        self.paused
+    }
+
+    fn set_paused(&mut self, paused: bool) {
+        self.paused = paused;
+    }
+
+    fn show_dot(&self) -> bool {
+        self.show_dot
+    }
+
+    fn set_show_dot(&mut self, show: bool) {
+        self.show_dot = show;
+    }
+
+    fn show_bones(&self) -> bool {
+        self.show_bones
+    }
+
+    fn set_show_bones(&mut self, show: bool) {
+        self.show_bones = show;
+    }
+
+    fn is_sleeping(&self) -> bool {
+        CatController::is_sleeping(self)
+    }
+
+    fn on_mouse_move(&mut self, pos: Vec2) {
+        CatController::on_mouse_move(self, pos);
+    }
+
+    fn on_left_down(&mut self) {
+        CatController::on_left_down(self);
+    }
+
+    fn on_left_up(&mut self) {
+        CatController::on_left_up(self);
+    }
+
+    fn on_click(&mut self, side: PawSide) {
+        CatController::on_click(self, side);
+    }
+
+    fn on_wheel(&mut self, delta: i32) {
+        CatController::on_wheel(self, delta);
+    }
+
+    fn on_volume_key(&mut self, loud: bool) {
+        CatController::on_volume_key(self, loud);
+    }
+
+    fn set_system_loading(&mut self, loading: bool) {
+        CatController::set_system_loading(self, loading);
+    }
+
+    fn update(&mut self, dt: f32) {
+        CatController::update(self, dt);
+    }
+
+    fn render(&self, pixmap: &mut Pixmap) {
+        let pose = self.evaluate_pose();
+        render_cat(pixmap, &pose, self.coat, self.scale, self.show_bones);
+    }
+
+    fn render_cursor_dot(&self, size: u32) -> Pixmap {
+        render_cursor_dot(size, self.coat)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

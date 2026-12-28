@@ -40,9 +40,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_TRANSPARENT, WS_POPUP, WS_VISIBLE,
 };
 
-use crate::cat::{CatController, Coat, PawSide, SCALE_LARGE};
 use crate::math::Vec2;
-use crate::render::{render_cat, render_cursor_dot, render_paw_icon, rgba_to_bgra};
+use crate::render::{render_paw_icon, rgba_to_bgra};
+use crate::species::cat::{CatController, SCALE_LARGE};
+use crate::species::{CompanionSpecies, PawSide};
 use crate::ui::{
     hit_test, render_panel, slider_scale_from_x, Lang, PanelState, PanelTarget, PANEL_H, PANEL_W,
 };
@@ -407,8 +408,10 @@ pub fn run() {
         let mut init_pt = POINT::default();
         let _ = GetCursorPos(&mut init_pt);
 
+        let mut controller = CatController::new(Vec2::new(init_pt.x as f32, init_pt.y as f32));
+
         let mut dot_surface = LayeredSurface::new(DOT_SIZE, DOT_SIZE);
-        let mut dot_pixmap = render_cursor_dot(DOT_SIZE, Coat::Black);
+        let mut dot_pixmap = CompanionSpecies::render_cursor_dot(&controller, DOT_SIZE);
         dot_surface.present(
             dot_hwnd,
             &dot_pixmap,
@@ -453,15 +456,14 @@ pub fn run() {
         let mut last_cursor_poll = Instant::now();
         let mut manual_loading = false;
 
-        let mut controller = CatController::new(Vec2::new(init_pt.x as f32, init_pt.y as f32));
         let mut panel_state = PanelState {
             lang: current_lang,
             coat: controller.coat,
-            scale: controller.scale,
-            paused: controller.paused,
-            show_dot: controller.show_dot,
+            scale: CompanionSpecies::scale(&controller),
+            paused: CompanionSpecies::paused(&controller),
+            show_dot: CompanionSpecies::show_dot(&controller),
             manual_load: manual_loading,
-            show_bones: controller.show_bones,
+            show_bones: CompanionSpecies::show_bones(&controller),
             hover: PanelTarget::None,
             dragging_slider: false,
         };
@@ -740,7 +742,7 @@ pub fn run() {
             }
 
             if coat_changed {
-                dot_pixmap = render_cursor_dot(DOT_SIZE, controller.coat);
+                dot_pixmap = CompanionSpecies::render_cursor_dot(&controller, DOT_SIZE);
                 dot_surface.present(
                     dot_hwnd,
                     &dot_pixmap,
@@ -784,15 +786,15 @@ pub fn run() {
             let dt = (now - last_tick).as_secs_f32();
             last_tick = now;
 
-            if !controller.paused {
-                controller.update(dt);
-                let pose = controller.evaluate_pose();
-                render_cat(&mut pixmap, &pose, controller.coat, controller.scale, controller.show_bones);
+            if !CompanionSpecies::paused(&controller) {
+                CompanionSpecies::update(&mut controller, dt);
+                CompanionSpecies::render(&controller, &mut pixmap);
+                let cpos = CompanionSpecies::pos(&controller);
                 surface.present(
                     hwnd,
                     &pixmap,
-                    controller.pos.x.round() as i32 - (CANVAS_SIZE as i32) / 2,
-                    controller.pos.y.round() as i32 - (CANVAS_SIZE as i32 * 64) / 100,
+                    cpos.x.round() as i32 - (CANVAS_SIZE as i32) / 2,
+                    cpos.y.round() as i32 - (CANVAS_SIZE as i32 * 64) / 100,
                 );
             }
 
