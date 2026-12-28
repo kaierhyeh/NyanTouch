@@ -172,43 +172,25 @@ pub(super) fn draw_coat_markings(
             }
         }
         Coat::MaineCoon | Coat::MaineCoonRed => {
-            // 100% solid, plush, clean sticker art style (NO hollow white holes, NO scratchy wireframe lines!)
+            // 100% solid, plush, clean sticker art style matching Orange & Calico:
+            // NO murky overlapping layers, NO floating dark arm bars, NO monochrome washed-out grey!
             let Some(st) = pal.stripe else { return };
             let Some(bib) = pal.patch else { return };
             let is_red = coat == Coat::MaineCoonRed;
             let roll = pose.roll_blend;
 
-            let dorsal_shade = if is_red {
-                Color::from_rgba8(162, 72, 34, 255)
-            } else {
-                Color::from_rgba8(78, 84, 96, 255)
-            };
-            let bib_edge = if is_red {
-                Color::from_rgba8(236, 192, 144, 255)
-            } else {
-                Color::from_rgba8(180, 188, 200, 255)
-            };
-            let deep_tip = if is_red {
-                Color::from_rgba8(62, 32, 20, 255)
-            } else {
-                Color::from_rgba8(38, 42, 52, 255)
-            };
+            // Harmonious rich tip color & soft warm inner ear derived from the active palette
+            // (so custom Appearance colors also look cohesive instead of hardcoded dark blotches!).
+            let deep_tip = st;
+            let inner_ear_col = Color::from_rgba(
+                (pal.fur.red() * 0.45 + 0.55 * if is_red { 0.96 } else { 0.86 }).clamp(0.0, 1.0),
+                (pal.fur.green() * 0.45 + 0.55 * if is_red { 0.68 } else { 0.64 }).clamp(0.0, 1.0),
+                (pal.fur.blue() * 0.45 + 0.55 * if is_red { 0.56 } else { 0.68 }).clamp(0.0, 1.0),
+                1.0,
+            )
+            .unwrap_or(bib);
 
-            // 1. Rich dorsal saddle + graceful curved tabby stripes (same organic elegance as Orange Tabby!)
-            if roll < 0.45 {
-                for i in 0..3 {
-                    stroke_line_masked(
-                        pixmap,
-                        spine_p[i].x,
-                        spine_p[i].y - 3.0 * s,
-                        spine_p[i + 1].x,
-                        spine_p[i + 1].y - 3.0 * s,
-                        8.2 * s,
-                        dorsal_shade,
-                        mask,
-                    );
-                }
-            }
+            // 1. Graceful curved classic tabby stripes along the back (clean, crisp, solid)
             for &(i0, i1) in &[(0usize, 1usize), (1, 2), (2, 3)] {
                 let p0 = spine_p[i0];
                 let p1 = spine_p[i1];
@@ -239,44 +221,30 @@ pub(super) fn draw_coat_markings(
                 let cy = my + ny * ((outer + inner) * 0.55) * s + (ty / tlen) * 1.4 * s;
                 let bx = mx + nx * inner * s;
                 let by = my + ny * inner * s;
-                stroke_quad_masked(pixmap, (ax, ay), (cx, cy), (bx, by), 2.4 * s, st, mask);
+                stroke_quad_masked(pixmap, (ax, ay), (cx, cy), (bx, by), 2.5 * s, st, mask);
             }
 
-            // 2. Plush warm-tinted lion chest bib (NOT pure white -> never looks like a hole on white screens!)
+            // 2. Clean, compact plush lion chest bib (neatly tucked inside chest so side profile never looks cut-out)
             if roll < 0.45 {
                 let chest = spine_p[4];
-                fill_ellipse_rot(pixmap, chest.x, chest.y + 4.4 * s, 10.6 * s, 9.4 * s, 0.0, bib_edge, mask);
-                fill_ellipse_rot(pixmap, chest.x, chest.y + 4.8 * s, 7.6 * s, 7.6 * s, 0.0, bib, mask);
-                fill_ellipse_rot(pixmap, spine_p[2].x, spine_p[2].y + 6.2 * s, 7.4 * s, 3.6 * s, 0.0, bib_edge, mask);
+                fill_ellipse_rot(pixmap, chest.x, chest.y + 4.0 * s, 6.4 * s, 6.2 * s, 0.0, bib, mask);
             }
 
-            // 3. Subtle dark upper-arm fur shading + cute warm-tinted paw tips
+            // 3. Cute subtle light paw mittens (clean solid legs — NO floating dark arm bars!)
             if roll < 0.35 && pose.sleep_blend < 0.55 {
-                for (li, &(sh, kn, pw, r)) in leg_proj.iter().enumerate() {
-                    if li < 2 {
-                        stroke_line_masked(
-                            pixmap,
-                            sh.x,
-                            sh.y + 1.4 * s,
-                            kn.x,
-                            kn.y + 0.8 * s,
-                            r * 1.15,
-                            deep_tip,
-                            mask,
-                        );
-                    }
-                    fill_ellipse_rot(pixmap, pw.x, pw.y + 0.4 * s, r * 0.56, r * 0.56, 0.0, bib, mask);
+                for &(_sh, _kn, pw, r) in leg_proj.iter() {
+                    fill_ellipse_rot(pixmap, pw.x, pw.y + 0.5 * s, r * 0.52, r * 0.50, 0.0, bib, mask);
                 }
             }
 
-            // 4. Lush banded plume tail with rich solid dark tip
+            // 4. Lush banded plume tail with crisp solid dark tip
             if roll < 0.45 && pose.sleep_blend < 0.55 {
-                for i in 7..tail_p.len() {
+                for i in 8..tail_p.len() {
                     let p0 = tail_p[i - 1];
                     let p1 = tail_p[i];
-                    stroke_line_masked(pixmap, p0.x, p0.y, p1.x, p1.y, 6.2 * s, deep_tip, mask);
+                    stroke_line_masked(pixmap, p0.x, p0.y, p1.x, p1.y, 5.8 * s, deep_tip, mask);
                 }
-                for i in (2..7).step_by(2) {
+                for i in (2..8).step_by(2) {
                     let p = tail_p[i];
                     let prev = tail_p[i - 1];
                     let dx = p.x - prev.x;
@@ -298,29 +266,24 @@ pub(super) fn draw_coat_markings(
             } else if pose.sleep_blend >= 0.55 {
                 stroke_quad_masked(
                     pixmap,
-                    (tail_p[4].x, tail_p[4].y + 0.6 * s),
-                    (tail_p[7].x, tail_p[7].y + 0.6 * s),
+                    (tail_p[5].x, tail_p[5].y + 0.6 * s),
+                    (tail_p[8].x, tail_p[8].y + 0.6 * s),
                     (tail_p[10].x, tail_p[10].y + 0.6 * s),
-                    4.6 * s,
+                    4.4 * s,
                     deep_tip,
                     mask,
                 );
             }
 
-            // 5. Crisp dark lynx ear tips + soft tinted inner ear (strictly clipped inside ear!)
-            let inner_ear_col = if is_red {
-                Color::from_rgba8(236, 174, 138, 255)
-            } else {
-                Color::from_rgba8(186, 192, 204, 255)
-            };
+            // 5. Warm solid inner ear + crisp Maine Coon lynx ear tips
             for ear in [ear_l_p, ear_r_p] {
-                stroke_line_masked(pixmap, ear[0].x, ear[0].y, ear[2].x, ear[2].y, 2.8 * s, inner_ear_col, mask);
-                stroke_line_masked(pixmap, ear[2].x, ear[2].y, ear[3].x, ear[3].y, 4.4 * s, deep_tip, mask);
+                stroke_line_masked(pixmap, ear[0].x, ear[0].y, ear[2].x, ear[2].y, 2.7 * s, inner_ear_col, mask);
+                stroke_line_masked(pixmap, ear[2].x, ear[2].y, ear[3].x, ear[3].y, 4.0 * s, deep_tip, mask);
             }
 
-            // 6. Clean solid face: soft muzzle bib + forehead M tabby stripes + subtle cheek stripes (no white slashes!)
+            // 6. Clean solid face: soft muzzle cushion + forehead M tabby stripes + cheek whiskers
             if let Some(muzzle) = head_pt(0.0, -0.34) {
-                fill_ellipse_rot(pixmap, muzzle.x, muzzle.y + 0.4 * s, 6.2 * s, 4.0 * s, 0.0, bib, mask);
+                fill_ellipse_rot(pixmap, muzzle.x, muzzle.y + 0.4 * s, 5.4 * s, 3.6 * s, 0.0, bib, mask);
             }
             for az in [-0.24_f32, 0.0, 0.24] {
                 if let (Some(a), Some(b)) = (head_pt(az, 0.85), head_pt(az * 0.82, 0.40)) {
@@ -337,6 +300,40 @@ pub(super) fn draw_coat_markings(
                 }
             }
         }
-        _ => {}
+        _ => {
+            // Allow custom stripe / bib overrides to appear cleanly even on solid Black / White coats!
+            if let Some(bib) = pal.patch {
+                if pose.roll_blend < 0.45 {
+                    let chest = spine_p[4];
+                    fill_ellipse_rot(pixmap, chest.x, chest.y + 4.4 * s, 8.6 * s, 7.6 * s, 0.0, bib, mask);
+                }
+            }
+            if let Some(st) = pal.stripe {
+                for &(i0, i1) in &[(0usize, 1usize), (1, 2), (2, 3)] {
+                    let p0 = spine_p[i0];
+                    let p1 = spine_p[i1];
+                    let mx = 0.5 * (p0.x + p1.x);
+                    let my = 0.5 * (p0.y + p1.y);
+                    let tx = p1.x - p0.x;
+                    let ty = p1.y - p0.y;
+                    let tlen = (tx * tx + ty * ty).sqrt().max(1.0);
+                    let mut nx = ty / tlen;
+                    let mut ny = -tx / tlen;
+                    if ny > 0.0 {
+                        nx = -nx;
+                        ny = -ny;
+                    }
+                    stroke_quad_masked(
+                        pixmap,
+                        (mx + nx * 11.5 * s, my + ny * 11.5 * s),
+                        (mx + nx * 4.0 * s, my + ny * 4.0 * s),
+                        (mx - nx * 3.5 * s, my - ny * 3.5 * s),
+                        2.3 * s,
+                        st,
+                        mask,
+                    );
+                }
+            }
+        }
     }
 }

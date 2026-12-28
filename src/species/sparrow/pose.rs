@@ -1,0 +1,432 @@
+use std::f32::consts::PI;
+
+use crate::math::{lerp, smoothstep, Vec2, Vec3};
+
+use super::controller::SparrowController;
+use super::{FootPose, SparrowEyeMode, SparrowPose, SparrowState, WingPose};
+
+impl SparrowController {
+    /// Evaluates the full 3D sparrow anatomy, wings, dainty feet, beak, and FX for the current frame.
+    pub fn evaluate_pose(&self) -> SparrowPose {
+        let puff = self.puff_blend.clamp(0.0, 1.0);
+        let hop_b = self.hop_blend.clamp(0.0, 1.0);
+        let flap_b = self.flap_blend.clamp(0.0, 1.0);
+        let load_b = self.loading_blend.clamp(0.0, 1.0);
+
+        // Extract action-specific envelopes
+        let mut peck_strike = 0.0_f32;
+        let mut peck_tilt = 0.0_f32;
+        let mut roll_angle = 0.0_f32;
+        let mut roll_tuck = 0.0_f32;
+        let mut roll_lines = 0.0_f32;
+        let mut roll_dir = 1.0_f32;
+        let mut chirp_env = 0.0_f32;
+        let mut chirp_hop = 0.0_f32;
+        let mut fx_chirp = None;
+
+        match self.state {
+            SparrowState::Peck {
+                timer,
+                duration,
+                tilt_sign,
+                ..
+            } => {
+                let u = (timer / duration).clamp(0.0, 1.0);
+                peck_strike = if u < 0.42 {
+                    smoothstep(0.0, 0.42, u)
+                } else {
+                    1.0 - smoothstep(0.42, 0.96, u)
+                };
+                let env = smoothstep(0.0, 0.16, u) * (1.0 - smoothstep(0.80, 1.0, u));
+                peck_tilt = tilt_sign * env;
+            }
+            SparrowState::Roll {
+                turns,
+                speed,
+                tuck,
+                finishing,
+                ..
+            } => {
+                roll_tuck = tuck.clamp(0.0, 1.0);
+                // Negative Z rotation tumbles forward head-over-heels in local +X facing frame
+                roll_angle = -turns * 2.0 * PI;
+                roll_dir = if speed >= 0.0 { 1.0 } else { -1.0 };
+                if !finishing {
+                    roll_lines = (speed.abs() / 1.8).clamp(0.0, 1.0) * roll_tuck;
+                }
+            }
+            SparrowState::Chirp {
+                timer,
+                duration,
+                loud,
+            } => {
+                let u = (timer / duration).clamp(0.0, 1.0);
+                chirp_env = smoothstep(0.0, 0.12, u) * (1.0 - smoothstep(0.78, 1.0, u));
+                // Two cute joyful little bounces while chirping!
+                let bounce_u = (u * 2.0).fract();
+                chirp_hop = (bounce_u * PI).sin() * 11.5 * chirp_env;
+                fx_chirp = Some((chirp_env, loud));
+            }
+            _ => {}
+        }
+
+        // Hopping arc & squash-stretch
+        let (hop_y_raw, hop_sq_y, hop_tuck) = self.hop_arc_metrics();
+        let hop_y = hop_y_raw * hop_b;
+
+        // Loading subtle curious perch bob
+        let load_bob = ((self.time * 5.2).sin().max(0.0)) * 4.5 * load_b;
+
+        // Rapid wing-flap low glide hover oscillation
+        let flap_wave = (self.flap_phase * 2.0 * PI).sin();
+        let flap_hover_bob = -flap_wave * 2.4 * flap_b;
+        let airborne_y = hop_y + (self.hover_height + flap_hover_bob).max(0.0) * flap_b + chirp_hop + load_bob;
+
+        // Gentle breathing (deeper & slower in mochi puff-ball sleep!)
+        let breath_rate = lerp(2.8, 1.75, puff);
+        let breath = (self.time * breath_rate).sin();
+        let breath_amp = lerp(0.018, 0.048, puff);
+
+        // Squash & stretch (volume-preserving, extra squat & chubby puff-ball roundness!)
+        let mut sy = lerp(0.95, hop_sq_y, hop_b) + breath * breath_amp;
+        if chirp_env > 0.05 {
+            sy += (chirp_hop / 11.5) * 0.07 - 0.03 * chirp_env;
+        }
+        // In mochi puff-ball sleep, squish softly down & widen outward into a round squishy mochi!
+        sy = lerp(sy, 0.86 + breath * 0.044, puff);
+        let sxz = (1.0 / sy.sqrt()).clamp(0.92, 1.20);
+        let sx = lerp(sxz * 1.04, sxz * 1.12, puff);
+        let sz = lerp(sxz * 1.09, sxz * 1.17, puff);
+        let squash = Vec3::new(sx, sy, sz);
+
+        // Perched body center height (plump fluffy belly sits snugly over dainty visible orange feet,
+        // then settles flush onto the shadow in mochi puff-ball sleep!)
+        let base_y = lerp(28.4, 21.6, puff);
+        let base_y = lerp(base_y, 24.8, roll_tuck);
+        let body_y = base_y + airborne_y - peck_strike * 5.2;
+        let body_center = Vec3::new(0.0, body_y, 0.0);
+
+        // Body pitch (negative dips forward/down, positive tilts chest up)
+        let hop_pitch = if hop_b > 0.05 {
+            // Pitch slightly up on launch, level at apex, slightly forward on descent
+            ((0.46 - self.hop_phase) * 0.42).clamp(-0.18, 0.22) * hop_b
+        } else {
+            0.0
+        };
+        let glide_pitch = -0.24 * flap_b;
+        let peck_pitch = -0.58 * peck_strike;
+        let chirp_pitch = 0.16 * chirp_env;
+        let body_pitch = (hop_pitch + glide_pitch + peck_pitch + chirp_pitch) * (1.0 - roll_tuck) + roll_angle;
+
+        let body_roll = peck_tilt * 0.16 * (1.0 - roll_tuck);
+
+        // Local-to-world transform for body points
+        let body_to_world = |local: Vec3| -> Vec3 {
+            let scaled = Vec3::new(local.x * squash.x, local.y * squash.y, local.z * squash.z);
+            scaled
+                .rotate_z(body_pitch)
+                .rotate_x(body_roll)
+                .rotate_y(self.yaw)
+                .add(body_center)
+        };
+
+        // Ultra-round puff-ball metaball radii (head nestled snugly into puffed chest so every angle is a fat round orb!)
+        let ball_blend = puff.max(roll_tuck * 0.88);
+        let rump_local = Vec3::new(lerp(-3.2, -1.5, ball_blend), lerp(-1.8, -0.7, ball_blend), 0.0);
+        let chest_local = Vec3::new(lerp(1.8, 1.4, ball_blend), lerp(0.2, 0.0, ball_blend), 0.0);
+        let head_local = Vec3::new(
+            lerp(4.8, 2.0, ball_blend) + peck_strike * 2.4,
+            lerp(9.6, 4.8, ball_blend) - peck_strike * 2.0,
+            0.0,
+        );
+
+        let rump_r = lerp(24.0, 27.6, puff) + roll_tuck * 2.0;
+        let chest_r = lerp(25.2, 29.0, puff) + roll_tuck * 2.0;
+        let head_rx = lerp(19.4, 21.4, puff) * (1.0 + roll_tuck * 0.05);
+        let head_ry = lerp(17.8, 19.6, puff) * (1.0 + roll_tuck * 0.05);
+
+        let rump_pos = body_to_world(rump_local);
+        let chest_pos = body_to_world(chest_local);
+        let head_pos = body_to_world(head_local);
+
+        // Head-relative orientation (suppressed during roll so the whole ball rotates as one unit)
+        let head_yaw_rel = self.head_yaw_rel * (1.0 - roll_tuck) * (1.0 - puff * 0.85);
+        let head_pitch_rel = self.head_pitch_rel * (1.0 - roll_tuck) * (1.0 - puff * 0.90);
+        let head_roll_rel = self.head_roll_rel * (1.0 - roll_tuck) * (1.0 - puff * 0.90);
+
+        let head_dir_to_world = |local_dir: Vec3| -> Vec3 {
+            local_dir
+                .rotate_z(head_pitch_rel)
+                .rotate_x(head_roll_rel)
+                .rotate_y(head_yaw_rel)
+                .rotate_z(body_pitch)
+                .rotate_x(body_roll)
+                .rotate_y(self.yaw)
+        };
+
+        // Golden-ochre short triangular beak attached to front of head sphere
+        let beak_open = if chirp_env > 0.05 {
+            let chatter = 0.65 + 0.35 * (self.time * 24.0).sin().abs();
+            (chirp_env * chatter).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let beak_dir = head_dir_to_world(Vec3::new(1.0, -0.08, 0.0)).normalized();
+        let beak_up = head_dir_to_world(Vec3::new(0.0, 1.0, 0.0)).normalized();
+        let beak_base = head_pos.add(Vec3::new(
+            beak_dir.x * head_rx * 0.94,
+            beak_dir.y * head_ry * 0.94,
+            beak_dir.z * head_rx * 0.94,
+        ));
+        let beak_len = lerp(8.4, 7.0, puff);
+        let jaw_spread = beak_open * 3.2;
+        let beak_upper_tip = beak_base
+            .add(beak_dir.scale(beak_len))
+            .add(beak_up.scale(0.6 + jaw_spread * 0.65));
+        let beak_lower_tip = beak_base
+            .add(beak_dir.scale(beak_len * 0.88))
+            .add(beak_up.scale(-0.7 - jaw_spread * 0.85));
+
+        // Perky upturned short tail feathers
+        let tail_bob = (self.time * 5.0).sin() * 0.9 * (1.0 - puff)
+            + chirp_env * 3.8
+            + hop_b * 2.5
+            + peck_strike * 5.2;
+        let tail_tuck = puff * 0.56 + roll_tuck * 0.88;
+        let tail_base = body_to_world(Vec3::new(-20.0, -1.0, 0.0));
+        let tail_mid = body_to_world(Vec3::new(
+            lerp(-29.0, -23.0, tail_tuck),
+            lerp(5.2 + tail_bob * 0.45, 0.6, tail_tuck),
+            0.0,
+        ));
+        let tip_x = lerp(-37.8, -25.5, tail_tuck);
+        let tip_y = lerp(12.6 + tail_bob, 2.8, tail_tuck);
+        let fan_z = lerp(4.8, 2.2, tail_tuck);
+        let tail_tips = [
+            body_to_world(Vec3::new(tip_x + 1.2, tip_y - 1.0, -fan_z)),
+            body_to_world(Vec3::new(tip_x, tip_y + 0.8, 0.0)),
+            body_to_world(Vec3::new(tip_x + 1.2, tip_y - 1.0, fan_z)),
+        ];
+
+        // Short wings (folded nicely on sides when perched/sleeping; spread wide & beating rapidly in FlapGlide!)
+        let hop_flutter = if hop_b > 0.15 {
+            hop_tuck * 0.24
+        } else {
+            0.0
+        };
+        let wing_spread = (flap_b + hop_flutter * 0.65).clamp(0.0, 1.0) * (1.0 - roll_tuck) * (1.0 - puff);
+        let flap_angle = if flap_b > 0.05 {
+            // Bold, unmistakable upstroke (+0.95 rad) and downstroke (-0.82 rad)!
+            flap_wave * 0.88 + 0.07
+        } else if hop_flutter > 0.02 {
+            (self.hop_phase * 4.0 * PI).sin() * 0.35 * hop_flutter
+        } else {
+            0.0
+        };
+
+        let build_wing = |side: f32| -> WingPose {
+            let fold_shoulder = Vec3::new(1.5, 2.2, side * lerp(21.2, 24.4, puff));
+            let fold_elbow = Vec3::new(-6.8, -0.5, side * lerp(23.5, 25.8, puff));
+            let fold_tip = Vec3::new(-17.8, -3.5, side * lerp(18.0, 19.6, puff));
+
+            // Outstretched wing geometry rotated by flap_angle around the shoulder forward axis
+            let (sf, cf) = flap_angle.sin_cos();
+            let span_mid = 16.5_f32;
+            let span_tip = 33.5_f32;
+            let spread_shoulder = Vec3::new(2.5, 4.0, side * 19.5);
+            let spread_elbow = Vec3::new(
+                0.5,
+                5.0 + sf * span_mid,
+                side * (19.5 + cf * span_mid),
+            );
+            let spread_tip = Vec3::new(
+                -6.8,
+                6.0 + sf * span_tip,
+                side * (19.5 + cf * span_tip),
+            );
+
+            let sh_l = fold_shoulder.lerp(spread_shoulder, wing_spread);
+            let el_l = fold_elbow.lerp(spread_elbow, wing_spread);
+            let tp_l = fold_tip.lerp(spread_tip, wing_spread);
+
+            // 4 fanned primary feather tips along the trailing/outer edge of the wing
+            let mut primaries = [Vec3::default(); 4];
+            for (i, prim) in primaries.iter_mut().enumerate() {
+                let f = i as f32 / 3.0; // 0 = leading outer tip, 3 = inner trailing feather
+                let p_span = lerp(span_tip + 4.5, span_mid + 5.0, f);
+                let p_x = lerp(-2.2, -17.8, f);
+                let spread_p = Vec3::new(
+                    p_x,
+                    5.8 + sf * p_span - f * 2.2,
+                    side * (19.5 + cf * p_span),
+                );
+                let fold_p = fold_elbow.lerp(fold_tip, 0.4 + f * 0.6);
+                *prim = body_to_world(fold_p.lerp(spread_p, wing_spread));
+            }
+
+            WingPose {
+                side,
+                shoulder: body_to_world(sh_l),
+                elbow: body_to_world(el_l),
+                tip: body_to_world(tp_l),
+                primaries,
+                spread: wing_spread,
+                flap_angle,
+            }
+        };
+        let wings = [build_wing(-1.0), build_wing(1.0)];
+
+        // Dainty orange-ochre stick legs with tiny forked toes
+        // Completely tucked away during mochi puff-ball sleep AND ball roll!
+        // Neatly tucked beneath belly during mid-air hop & wing-flap glide!
+        let hide_feet = (puff * 1.25).max(roll_tuck * 1.35).clamp(0.0, 1.0);
+        let feet_vis = (1.0 - smoothstep(0.18, 0.78, hide_feet)).clamp(0.0, 1.0);
+        let air_tuck = (hop_tuck * hop_b).max(flap_b).clamp(0.0, 1.0);
+
+        let build_foot = |side: f32| -> FootPose {
+            let hip_world = body_to_world(Vec3::new(0.5, -17.5, side * 6.8));
+
+            // Grounded foot target (world plane y = 0, centered under plump belly)
+            let ground_foot = Vec3::new(2.0, 0.0, side * 7.2).rotate_y(self.yaw);
+            let ground_ankle = Vec3::new(-1.8, 6.2, side * 7.0).rotate_y(self.yaw);
+
+            // Air-tucked foot target (both tiny orange feet neatly tucked & peeking just below the round belly!)
+            let tucked_foot = body_to_world(Vec3::new(
+                lerp(0.5, -5.5, flap_b),
+                lerp(-27.2, -24.5, flap_b),
+                side * 5.6,
+            ));
+            let tucked_ankle = body_to_world(Vec3::new(
+                lerp(-2.5, -6.5, flap_b),
+                -20.5,
+                side * 5.8,
+            ));
+
+            // Sleep-retracted position inside the belly
+            let hidden_pos = body_to_world(Vec3::new(0.0, -10.0, side * 4.5));
+
+            let mut foot = ground_foot.lerp(tucked_foot, air_tuck);
+            let mut ankle = ground_ankle.lerp(tucked_ankle, air_tuck);
+
+            if chirp_hop > 0.5 || load_bob > 0.5 {
+                let lift = (chirp_hop + load_bob) * 0.72;
+                foot.y += lift;
+                ankle.y += lift * 0.85;
+            }
+
+            // Pull inside belly as feet retract for mochi sleep / ball roll
+            foot = foot.lerp(hidden_pos, hide_feet);
+            ankle = ankle.lerp(hidden_pos, hide_feet);
+
+            // Tiny forked toes (3 forward-fanned + 1 rear hallux)
+            let toe_scale = (1.0 - air_tuck * 0.35) * feet_vis;
+            let toe_drop = -air_tuck * 1.8;
+            let toe_local = [
+                Vec3::new(5.8 * toe_scale, toe_drop, -2.8 * toe_scale),
+                Vec3::new(6.8 * toe_scale, toe_drop, 0.0),
+                Vec3::new(5.8 * toe_scale, toe_drop, 2.8 * toe_scale),
+                Vec3::new(-3.8 * toe_scale, toe_drop * 0.5, 0.0),
+            ];
+            let mut toes = [Vec3::default(); 4];
+            for i in 0..4 {
+                toes[i] = foot.add(toe_local[i].rotate_y(self.yaw));
+            }
+
+            let contact = if feet_vis > 0.5 && foot.y < 3.5 {
+                (1.0 - foot.y / 3.5).clamp(0.0, 1.0) * feet_vis
+            } else {
+                0.0
+            };
+
+            FootPose {
+                hip: hip_world,
+                ankle,
+                foot,
+                toes,
+                visibility: feet_vis,
+                contact,
+            }
+        };
+        let feet = [build_foot(-1.0), build_foot(1.0)];
+
+        // Eye expression mode
+        let eye_mode = if puff > 0.58 {
+            SparrowEyeMode::Sleep
+        } else if chirp_env > 0.15 {
+            SparrowEyeMode::Happy
+        } else if self.blink_timer > 0.0 {
+            SparrowEyeMode::Blink
+        } else if peck_strike > 0.35 || roll_tuck > 0.35 {
+            SparrowEyeMode::Focused
+        } else {
+            SparrowEyeMode::Open
+        };
+
+        // Subtle pupil/catchlight gaze toward cursor
+        let to_cursor = self.cursor.sub(self.pos);
+        let eye_look = if to_cursor.len() > 8.0 && puff < 0.3 {
+            let d = to_cursor.normalized();
+            Vec2::new(d.x * 0.5, d.y * 0.4)
+        } else {
+            Vec2::default()
+        };
+
+        // FX channels
+        let fx_zzz = smoothstep(0.62, 0.96, puff);
+        let fx_wing_arcs = smoothstep(0.35, 0.92, flap_b);
+        let fx_peck_spark = if self.peck_spark_timer > 0.01 {
+            let alpha = (self.peck_spark_timer / 0.24).clamp(0.0, 1.0);
+            // Anchor spark right near the ground in front of the pecking beak!
+            let impact_dir = Vec3::new(1.0, 0.0, 0.0).rotate_y(self.yaw);
+            let spark_pos = Vec3::new(impact_dir.x * 24.0, 2.2, impact_dir.z * 24.0);
+            Some((spark_pos, alpha, self.peck_spark_seed))
+        } else {
+            None
+        };
+
+        // Dynamic ground shadow softens & shrinks gracefully with airborne height, and deepens softly
+        // when the squishy mochi puff-ball rests flush on the ground!
+        let shadow_fade = ((1.0 - airborne_y * 0.014).clamp(0.56, 1.0)) * lerp(1.0, 1.08, puff);
+
+        SparrowPose {
+            body_center,
+            rump_pos,
+            rump_r,
+            chest_pos,
+            chest_r,
+            head_pos,
+            head_rx,
+            head_ry,
+            body_yaw: self.yaw,
+            body_pitch,
+            body_roll,
+            head_yaw_rel,
+            head_pitch_rel,
+            head_roll_rel,
+            squash,
+            puff_blend: puff,
+            roll_blend: roll_tuck,
+            airborne_y,
+            beak_base,
+            beak_upper_tip,
+            beak_lower_tip,
+            beak_open,
+            tail_base,
+            tail_mid,
+            tail_tips,
+            wings,
+            feet,
+            eye_mode,
+            eye_look,
+            fx_phase: self.time,
+            fx_zzz,
+            fx_wing_arcs,
+            fx_peck_spark,
+            fx_roll_lines: roll_lines,
+            fx_roll_dir: roll_dir,
+            fx_chirp,
+            fx_loading: load_b,
+            shadow_fade,
+        }
+    }
+}

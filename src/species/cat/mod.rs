@@ -8,12 +8,26 @@ pub use super::PawSide;
 use tiny_skia::Pixmap;
 
 use crate::math::{Vec2, Vec3};
-use crate::render::{render_cat, render_cursor_dot};
-use super::{CompanionSpecies, SpeciesKind};
+use crate::render::{render_cat_with_appearance, render_cursor_dot_with_appearance};
+use super::{CompanionSpecies, SoundCue, SpeciesKind};
 
 pub const SCALE_LARGE: f32 = 1.28;
 #[cfg(test)]
 pub const SCALE_XL: f32 = 1.62;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DragStyle {
+    /// Push a rolling golden yarn ball while dragging.
+    YarnBall,
+    /// Rip corrugated cardboard straight claw scratches along the drag path.
+    Cardboard,
+}
+
+impl Default for DragStyle {
+    fn default() -> Self {
+        Self::YarnBall
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Coat {
@@ -105,17 +119,28 @@ impl CompanionSpecies for CatController {
         CatController::set_system_loading(self, loading);
     }
 
+    fn take_sound_cue(&mut self) -> Option<SoundCue> {
+        self.pending_sound.take()
+    }
+
     fn update(&mut self, dt: f32) {
         CatController::update(self, dt);
     }
 
     fn render(&self, pixmap: &mut Pixmap) {
         let pose = self.evaluate_pose();
-        render_cat(pixmap, &pose, self.coat, self.scale, self.show_bones);
+        render_cat_with_appearance(
+            pixmap,
+            &pose,
+            self.coat,
+            &self.appearance,
+            self.scale,
+            self.show_bones,
+        );
     }
 
     fn render_cursor_dot(&self, size: u32) -> Pixmap {
-        render_cursor_dot(size, self.coat)
+        render_cursor_dot_with_appearance(size, self.coat, &self.appearance)
     }
 }
 
@@ -170,6 +195,22 @@ pub enum CatState {
         duration: f32,
         loud: bool,
     },
+    /// Eager crouching calibration with cute butt-wiggle when aiming at a high cursor target (> 220 px above).
+    JumpPrep {
+        timer: f32,
+        duration: f32,
+    },
+    /// Snappy parabolic ballistic leap directly toward the cursor's position (height-adaptive).
+    LeapPounce {
+        timer: f32,
+        crouch_dur: f32,
+        air_dur: f32,
+        land_dur: f32,
+        start_pos: Vec2,
+        target_pos: Vec2,
+        peak_height: f32,
+        super_leap: bool,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -217,6 +258,12 @@ pub struct CatRigPose {
     pub fx_impact_r: Option<(Vec3, f32)>,
     /// 3D world-space rolling yarn ball: (world_pos, spin_angle, alpha, cat_yaw)
     pub fx_yarn: Option<(Vec3, f32, f32, f32)>,
+    /// Transient 4-paw clean brake skid lines + rising dust on hard reversals: (screen_offset_px, dir, progress, alpha)
+    pub fx_skids: Vec<(Vec2, Vec2, f32, f32)>,
+    /// Corrugated cardboard straight claw scratches left while dragging in Cardboard mode: (screen_offset_px, dir, progress, alpha)
+    pub fx_scratches: Vec<(Vec2, Vec2, f32, f32)>,
+    /// Upward takeoff burst & speed-lines strength during LeapPounce launch (0..1)
+    pub fx_leap_puff: f32,
     pub shadow_scale: f32,
     pub roll_blend: f32,
     pub sleep_blend: f32,

@@ -20,6 +20,7 @@ pub(super) enum Align {
 pub(super) enum FontFamily {
     SegoeUi,
     JhengHei,
+    YuGothic,
 }
 
 /// Renders silky-smooth anti-aliased Windows UI text onto a premultiplied tiny-skia Pixmap
@@ -81,6 +82,7 @@ pub(super) fn draw_text(
         let face_name: Vec<u16> = match font {
             FontFamily::JhengHei => "Microsoft JhengHei UI\0",
             FontFamily::SegoeUi => "Segoe UI\0",
+            FontFamily::YuGothic => "Yu Gothic UI\0",
         }
         .encode_utf16()
         .collect();

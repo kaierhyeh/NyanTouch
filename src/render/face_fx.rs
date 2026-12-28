@@ -3,6 +3,7 @@ use std::f32::consts::PI;
 use tiny_skia::{Color, FillRule, Mask, Paint, PathBuilder, Pixmap, Transform};
 
 use crate::math::{project, Projected, Vec2, Vec3};
+use crate::species::appearance::EyeStyle;
 use crate::species::cat::{CatRigPose, Coat, EyeMode};
 
 use super::sdf::{
@@ -226,6 +227,7 @@ pub(super) fn draw_face(
     pixmap: &mut Pixmap,
     pose: &CatRigPose,
     coat: Coat,
+    eye_style: EyeStyle,
     pal: &Palette,
     origin: Vec2,
     s: f32,
@@ -255,65 +257,109 @@ pub(super) fn draw_face(
     for side in [-1.0_f32, 1.0_f32] {
         if let Some((ep, facing)) = project_on_head(side * 0.50, eye_el) {
             let foreshorten = facing.clamp(0.36, 1.0);
-            let rx = 3.65 * s * foreshorten;
-            let ry = 4.75 * s;
+            let (rx, ry) = match eye_style {
+                EyeStyle::Oval => (3.65 * s * foreshorten, 4.75 * s),
+                EyeStyle::RoundRing => (4.20 * s * foreshorten, 4.25 * s),
+                EyeStyle::SolidDot => (3.85 * s * foreshorten, 4.00 * s),
+            };
             let eye_tilt = if pose.roll_blend > 0.2 {
                 -pose.head_pitch * pose.head_yaw.cos() * pose.roll_blend
             } else {
                 pose.head_roll * 0.4
             };
 
+            let ring_stroke_col = pal
+                .custom_eye
+                .unwrap_or(if pal.is_ring_eye { pal.eye_ring } else { pal.eye_fill });
+            let solid_dot_col = pal.custom_eye.unwrap_or_else(|| {
+                if pal.is_ring_eye {
+                    pal.eye_ring
+                } else {
+                    pal.eye_pupil
+                }
+            });
+
             match pose.eye_mode {
-                EyeMode::Open => {
-                    if pal.is_ring_eye {
-                        fill_ellipse_rot(pixmap, ep.x, ep.y, rx, ry, eye_tilt, pal.eye_fill, None);
-                        stroke_ellipse_rot(pixmap, ep.x, ep.y, rx, ry, eye_tilt, 1.75 * s, pal.eye_ring);
-                    } else {
-                        fill_ellipse_rot(pixmap, ep.x, ep.y, rx, ry, eye_tilt, pal.eye_fill, None);
-                        let px = ep.x + pose.eye_look.x * 1.15 * s * foreshorten;
-                        let py = ep.y + pose.eye_look.y * 0.85 * s;
-                        fill_ellipse_rot(
-                            pixmap,
-                            px,
-                            py,
-                            rx * 0.62,
-                            ry * 0.72,
-                            eye_tilt,
-                            pal.eye_pupil,
-                            None,
-                        );
-                        if coat.is_maine_coon() {
-                            stroke_ellipse_rot(
+                EyeMode::Open => match eye_style {
+                    EyeStyle::RoundRing => {
+                        fill_ellipse_rot(pixmap, ep.x, ep.y, rx, ry, eye_tilt, pal.fur, None);
+                        stroke_ellipse_rot(pixmap, ep.x, ep.y, rx, ry, eye_tilt, 1.90 * s, ring_stroke_col);
+                    }
+                    EyeStyle::SolidDot => {
+                        fill_ellipse_rot(pixmap, ep.x, ep.y, rx, ry, eye_tilt, solid_dot_col, None);
+                    }
+                    EyeStyle::Oval => {
+                        if pal.is_ring_eye {
+                            fill_ellipse_rot(pixmap, ep.x, ep.y, rx, ry, eye_tilt, pal.eye_fill, None);
+                            stroke_ellipse_rot(pixmap, ep.x, ep.y, rx, ry, eye_tilt, 1.75 * s, pal.eye_ring);
+                        } else {
+                            fill_ellipse_rot(pixmap, ep.x, ep.y, rx, ry, eye_tilt, pal.eye_fill, None);
+                            let px = ep.x + pose.eye_look.x * 1.15 * s * foreshorten;
+                            let py = ep.y + pose.eye_look.y * 0.85 * s;
+                            fill_ellipse_rot(
                                 pixmap,
-                                ep.x,
-                                ep.y,
-                                rx,
-                                ry,
+                                px,
+                                py,
+                                rx * 0.62,
+                                ry * 0.72,
                                 eye_tilt,
-                                1.15 * s,
-                                pal.eye_ring,
+                                pal.eye_pupil,
+                                None,
                             );
+                            if coat.is_maine_coon() {
+                                stroke_ellipse_rot(
+                                    pixmap,
+                                    ep.x,
+                                    ep.y,
+                                    rx,
+                                    ry,
+                                    eye_tilt,
+                                    1.15 * s,
+                                    pal.eye_ring,
+                                );
+                            }
                         }
                     }
-                }
+                },
                 EyeMode::Drowsy(closeness) => {
                     let c = closeness.clamp(0.0, 1.0);
-                    let lid_col = if pal.is_ring_eye { pal.eye_ring } else { pal.eye_pupil };
-                    if pal.is_ring_eye {
-                        fill_ellipse_rot(pixmap, ep.x, ep.y, rx, ry, eye_tilt, pal.eye_fill, None);
-                        stroke_ellipse_rot(pixmap, ep.x, ep.y, rx, ry, eye_tilt, 1.75 * s, pal.eye_ring);
-                    } else {
-                        fill_ellipse_rot(pixmap, ep.x, ep.y, rx, ry, eye_tilt, pal.eye_fill, None);
-                        fill_ellipse_rot(
-                            pixmap,
-                            ep.x,
-                            ep.y + 0.3 * s,
-                            rx * 0.62,
-                            ry * 0.72,
-                            eye_tilt,
-                            pal.eye_pupil,
-                            None,
-                        );
+                    let lid_col = match eye_style {
+                        EyeStyle::RoundRing => ring_stroke_col,
+                        EyeStyle::SolidDot => solid_dot_col,
+                        EyeStyle::Oval => {
+                            if pal.is_ring_eye {
+                                pal.eye_ring
+                            } else {
+                                pal.eye_pupil
+                            }
+                        }
+                    };
+                    match eye_style {
+                        EyeStyle::RoundRing => {
+                            fill_ellipse_rot(pixmap, ep.x, ep.y, rx, ry, eye_tilt, pal.fur, None);
+                            stroke_ellipse_rot(pixmap, ep.x, ep.y, rx, ry, eye_tilt, 1.90 * s, ring_stroke_col);
+                        }
+                        EyeStyle::SolidDot => {
+                            fill_ellipse_rot(pixmap, ep.x, ep.y, rx, ry, eye_tilt, solid_dot_col, None);
+                        }
+                        EyeStyle::Oval => {
+                            if pal.is_ring_eye {
+                                fill_ellipse_rot(pixmap, ep.x, ep.y, rx, ry, eye_tilt, pal.eye_fill, None);
+                                stroke_ellipse_rot(pixmap, ep.x, ep.y, rx, ry, eye_tilt, 1.75 * s, pal.eye_ring);
+                            } else {
+                                fill_ellipse_rot(pixmap, ep.x, ep.y, rx, ry, eye_tilt, pal.eye_fill, None);
+                                fill_ellipse_rot(
+                                    pixmap,
+                                    ep.x,
+                                    ep.y + 0.3 * s,
+                                    rx * 0.62,
+                                    ry * 0.72,
+                                    eye_tilt,
+                                    pal.eye_pupil,
+                                    None,
+                                );
+                            }
+                        }
                     }
                     let lid_y = ep.y - ry + (ry * 1.62) * c;
                     let pad = 2.6 * s;
@@ -405,7 +451,7 @@ pub(super) fn draw_face(
             };
             fill_ellipse_rot(pixmap, np.x, np.y, 2.0 * s * f, 1.4 * s, 0.0, nose_col, body_mask);
             if facing > 0.55 {
-                let sc = Color::from_rgba8(48, 36, 34, 210);
+                let sc = Color::from_rgba8(48, 36, 34, 255);
                 stroke_quad_masked(
                     pixmap,
                     (np.x - 2.6 * s * f, np.y + 2.2 * s),
@@ -696,38 +742,247 @@ pub(super) fn draw_yarn_ball(
     }
 }
 
+/// Renders 4 clean, simple parallel brake lines on the floor (one per paw: 2 front + 2 rear)
+/// paired with an animated rising billowing dust cloud on high-speed reversals!
+pub(super) fn draw_skid_marks(
+    pixmap: &mut Pixmap,
+    skids: &[(Vec2, Vec2, f32, f32)],
+    origin: Vec2,
+    s: f32,
+) {
+    for &(offset, dir, progress, alpha) in skids {
+        let a = alpha.clamp(0.0, 1.0);
+        if a < 0.03 {
+            continue;
+        }
+        let cx = origin.x + offset.x;
+        let cy = origin.y + offset.y + 4.5 * s;
+        let d = dir.normalized();
+        let perp = Vec2::new(-d.y, d.x);
+
+        let rip = (progress / 0.16).clamp(0.18, 1.0);
+        let halo = rgba_clamped(0.98, 0.98, 0.99, a * 0.85);
+        let line_col = rgba_clamped(0.24, 0.27, 0.34, a * 0.88);
+
+        // 4 clean straight brake tracks on the floor (FL, FR forward pair + BL, BR rear pair)
+        let paw_tracks: [(f32, f32, f32); 4] = [
+            (-6.8, -12.0, 17.0), // back-left paw
+            (6.8, -13.5, 16.5),  // back-right paw
+            (-3.4, -4.0, 19.5),  // front-left paw
+            (3.4, -5.2, 18.5),   // front-right paw
+        ];
+        for &(lat_u, start_u, len_u) in &paw_tracks {
+            let lat = lat_u * s;
+            let len = len_u * rip * s;
+            let x0 = cx + perp.x * lat + d.x * start_u * s;
+            let y0 = cy + perp.y * lat + d.y * start_u * s;
+            let x1 = x0 + d.x * len;
+            let y1 = y0 + d.y * len;
+            stroke_line_masked(pixmap, x0, y0, x1, y1, 2.75 * s, halo, None);
+            stroke_line_masked(pixmap, x0, y0, x1, y1, 1.35 * s, line_col, None);
+        }
+
+        // Animated rising billowing dust cloud curling up behind the braking paws!
+        let rise_t = (progress * 1.45).clamp(0.0, 1.0);
+        let dust_env = (rise_t * PI).sin().powf(0.55) * a;
+        if dust_env > 0.04 {
+            let dust_rim = rgba_clamped(0.74, 0.78, 0.86, dust_env * 0.72);
+            let dust_fill = rgba_clamped(0.96, 0.97, 0.99, dust_env * 0.88);
+            let puffs: [(f32, f32, f32, f32); 4] = [
+                (11.0, -7.0, 4.4, 1.05),
+                (14.5, 0.5, 5.2, 1.30),
+                (10.5, 7.2, 4.0, 0.95),
+                (18.0, -2.5, 3.6, 1.55),
+            ];
+            for &(fwd_u, lat_u, base_r, lift_k) in &puffs {
+                let drift = rise_t * 11.5 * lift_k * s;
+                let lift_y = rise_t * 14.0 * lift_k * s;
+                let px = cx + d.x * (fwd_u * s + drift) + perp.x * (lat_u * s * (1.0 + rise_t * 0.35));
+                let py = cy + d.y * (fwd_u * s + drift) + perp.y * (lat_u * s * (1.0 + rise_t * 0.35)) - lift_y;
+                let rad = (base_r * (0.55 + rise_t * 0.85)) * s;
+                fill_circle(pixmap, px, py, rad + 0.9 * s, dust_rim);
+                fill_circle(pixmap, px, py, rad, dust_fill);
+            }
+        }
+    }
+}
+
+/// Renders crisp 2-paw STRAIGHT corrugated-cardboard claw scratches + torn kraft paper crumbs
+/// left along the desktop when dragging in Cardboard Scratch mode (抓厚紙板拖曳動畫).
+pub(super) fn draw_cardboard_scratches(
+    pixmap: &mut Pixmap,
+    scratches: &[(Vec2, Vec2, f32, f32)],
+    origin: Vec2,
+    s: f32,
+) {
+    for &(offset, dir, progress, alpha) in scratches {
+        let a = alpha.clamp(0.0, 1.0);
+        if a < 0.03 {
+            continue;
+        }
+        let cx = origin.x + offset.x;
+        let cy = origin.y + offset.y + 4.5 * s;
+        let d = dir.normalized();
+        let perp = Vec2::new(-d.y, d.x);
+
+        let rip = (progress / 0.14).clamp(0.15, 1.0);
+
+        let paper_halo = rgba_clamped(0.98, 0.95, 0.89, a * 0.86);
+        let kraft_torn = rgba_clamped(0.84, 0.67, 0.44, a * 0.98);
+        let kraft_hi = rgba_clamped(0.94, 0.82, 0.62, a * 0.95);
+        let flute_rib = rgba_clamped(0.62, 0.43, 0.24, a * 0.92);
+        let deep_gouge = rgba_clamped(0.32, 0.19, 0.09, a * 0.96);
+
+        let tracks: [(f32, f32, f32); 2] = [
+            (-5.0, 26.5, 0.5),
+            (5.0, 23.5, -0.8),
+        ];
+
+        for (idx, &(lat_u, full_len_u, shift_u)) in tracks.iter().enumerate() {
+            let lat = lat_u * s;
+            let len = full_len_u * rip * s;
+            let start_off = (-12.5 + shift_u) * s;
+            let x0 = cx + perp.x * lat + d.x * start_off;
+            let y0 = cy + perp.y * lat + d.y * start_off;
+            let x1 = x0 + d.x * len;
+            let y1 = y0 + d.y * len;
+
+            stroke_line_masked(pixmap, x0, y0, x1, y1, 3.6 * s, paper_halo, None);
+            stroke_line_masked(pixmap, x0, y0, x1, y1, 2.65 * s, kraft_torn, None);
+            stroke_line_masked(pixmap, x0, y0, x1, y1, 1.35 * s, deep_gouge, None);
+
+            let rib_count = ((full_len_u * rip) / 4.0).floor() as i32;
+            for r in 1..=rib_count {
+                let t_u = (r as f32) * 4.0 * s;
+                if t_u >= len - 1.4 * s {
+                    break;
+                }
+                let rx = x0 + d.x * t_u;
+                let ry = y0 + d.y * t_u;
+                stroke_line_masked(
+                    pixmap,
+                    rx - perp.x * 0.68 * s,
+                    ry - perp.y * 0.68 * s,
+                    rx + perp.x * 0.68 * s,
+                    ry + perp.y * 0.68 * s,
+                    0.75 * s,
+                    flute_rib,
+                    None,
+                );
+                if (r + idx as i32) % 2 == 0 {
+                    let fside = if (r + idx as i32) % 4 == 0 { 1.0 } else { -1.0 };
+                    let fx = rx + perp.x * fside * 2.0 * s - d.x * 0.9 * s;
+                    let fy = ry + perp.y * fside * 2.0 * s - d.y * 0.9 * s;
+                    stroke_line_masked(
+                        pixmap,
+                        rx + perp.x * fside * 0.85 * s,
+                        ry + perp.y * fside * 0.85 * s,
+                        fx,
+                        fy,
+                        0.90 * s,
+                        kraft_hi,
+                        None,
+                    );
+                }
+            }
+
+            let flap_dir = if idx == 0 { -1.0 } else { 1.0 };
+            let cx_tip = x1 + d.x * 1.4 * s + perp.x * flap_dir * 1.8 * s;
+            let cy_tip = y1 + d.y * 1.4 * s + perp.y * flap_dir * 1.8 * s;
+            fill_ellipse_rot(pixmap, cx_tip, cy_tip, 1.75 * s, 1.05 * s, d.y.atan2(d.x) + flap_dir * 0.5, kraft_hi, None);
+        }
+
+        let scatter = (progress * 2.4).min(1.0);
+        let crumb_a = a * (1.0 - progress * 0.45).clamp(0.0, 1.0);
+        let crumb_col = rgba_clamped(0.86, 0.70, 0.46, crumb_a);
+        let crumb_dark = rgba_clamped(0.55, 0.36, 0.19, crumb_a);
+        let crumbs: [(f32, f32, f32, f32, bool); 5] = [
+            (13.0, -7.2, 6.5, 1.6, false),
+            (15.5, -1.8, 9.0, 1.4, true),
+            (14.5, 4.8, 8.0, 1.7, false),
+            (11.0, 8.8, 5.5, 1.3, true),
+            (17.0, 1.6, 11.5, 1.2, false),
+        ];
+        for &(fwd_u, lat_u, fly_u, rad_u, dark) in &crumbs {
+            let px = cx + d.x * (fwd_u + fly_u * scatter) * s + perp.x * (lat_u * (1.0 + scatter * 0.45)) * s;
+            let py = cy + d.y * (fwd_u + fly_u * scatter) * s + perp.y * (lat_u * (1.0 + scatter * 0.45)) * s
+                - (scatter * PI).sin() * 4.0 * s;
+            fill_ellipse_rot(
+                pixmap,
+                px,
+                py,
+                rad_u * s,
+                rad_u * 0.62 * s,
+                fwd_u + scatter * 2.4,
+                if dark { crumb_dark } else { crumb_col },
+                None,
+            );
+        }
+    }
+}
+
+/// Renders crisp cartoon upward takeoff puff & speed-lines on the floor when the cat launches into a LeapPounce!
+pub(super) fn draw_leap_takeoff_fx(pixmap: &mut Pixmap, strength: f32, origin: Vec2, s: f32) {
+    let a = strength.clamp(0.0, 1.0);
+    if a < 0.04 {
+        return;
+    }
+    let white_puff = rgba_clamped(0.97, 0.97, 0.99, a * 0.85);
+    let outline = rgba_clamped(0.74, 0.78, 0.86, a * 0.65);
+    let gold = rgba_clamped(0.96, 0.78, 0.24, a * 0.92);
+
+    // 2 small floor takeoff dust puffs expanding outward from launch spot
+    let spread = (1.0 - a) * 10.0 * s;
+    for side in [-1.0_f32, 1.0] {
+        let px = origin.x + side * (14.0 * s + spread);
+        let py = origin.y + 5.0 * s;
+        fill_circle(pixmap, px, py, (4.8 * a + 1.5) * s, outline);
+        fill_circle(pixmap, px, py, (3.6 * a + 1.0) * s, white_puff);
+    }
+
+    // 3 crisp vertical golden launch speed-lines flanking the leaping cat
+    for &(dx, dy0, len) in &[(-24.0_f32, -6.0_f32, 16.0_f32), (-16.0, -14.0, 12.0), (24.0, -6.0, 16.0), (16.0, -14.0, 12.0)] {
+        let lx = origin.x + dx * s;
+        let ly0 = origin.y + dy0 * s;
+        let ly1 = ly0 - len * s;
+        stroke_line_masked(pixmap, lx, ly0, lx, ly1, 2.8 * s, white_puff, None);
+        stroke_line_masked(pixmap, lx, ly0, lx, ly1, 1.65 * s, gold, None);
+    }
+}
+
 pub(super) fn draw_fx(
     pixmap: &mut Pixmap,
     pose: &CatRigPose,
     spine_p: &[Projected],
     origin: Vec2,
     s: f32,
-    body_mask: Option<&Mask>,
+    _body_mask: Option<&Mask>,
 ) {
     let head_p = project(pose.head, origin, s);
 
-    // 1. Crisp Loading 8-Spoke Spinner squarely on the cat's 3D forehead
+    // 1. Crisp Loading 8-Spoke Spinner raised onto upper forehead (Option A: 1.45x larger + contrast halo)
     if pose.fx_loading > 0.05 {
         let view_dir = Vec3::new(0.0, 22.0_f32.to_radians().sin(), 22.0_f32.to_radians().cos());
-        let el = 0.56_f32;
+        let el = 0.80_f32;
         let local_fh = Vec3::new(el.cos(), el.sin(), 0.0);
         let wd = local_fh
             .rotate_z(pose.head_pitch)
             .rotate_x(pose.head_roll)
             .rotate_y(pose.head_yaw);
         let facing = wd.dot(view_dir);
-        if facing > 0.08 {
+        if facing > 0.04 {
             let fh_world = pose.head.add(Vec3::new(
-                wd.x * pose.head_rx * 0.80,
-                wd.y * pose.head_ry * 0.80,
-                wd.z * pose.head_rx * 0.80,
+                wd.x * pose.head_rx * 0.72,
+                wd.y * pose.head_ry * 0.92,
+                wd.z * pose.head_rx * 0.72,
             ));
             let fh_p = project(fh_world, origin, s);
             let cx = fh_p.x;
-            let cy = fh_p.y;
-            let fx_scale = facing.clamp(0.45, 1.0);
-            let r0 = 2.2 * s;
-            let r1 = 4.1 * s;
+            let cy = fh_p.y - 2.0 * s;
+            let fx_scale = facing.clamp(0.74, 1.0);
+            let r0 = 3.2 * s;
+            let r1 = 6.2 * s;
+            let sw = 2.35 * s;
             let step_idx = (pose.fx_phase * 9.0) % 8.0;
             for i in 0..8 {
                 let ang = i as f32 * (2.0 * PI / 8.0);
@@ -737,8 +992,10 @@ pub(super) fn draw_fx(
                 let y0 = cy + ang.sin() * r0;
                 let x1 = cx + ang.cos() * r1 * fx_scale;
                 let y1 = cy + ang.sin() * r1;
-                let fg = rgba_clamped(0.97, 0.97, 0.96, spoke_a);
-                stroke_line_masked(pixmap, x0, y0, x1, y1, 1.95 * s, fg, body_mask);
+                let dark_halo = rgba_clamped(0.10, 0.11, 0.14, spoke_a * 0.82);
+                stroke_line_masked(pixmap, x0, y0, x1, y1, sw + 1.8 * s, dark_halo, None);
+                let fg = rgba_clamped(0.98, 0.98, 0.97, spoke_a);
+                stroke_line_masked(pixmap, x0, y0, x1, y1, sw, fg, None);
             }
         }
     }

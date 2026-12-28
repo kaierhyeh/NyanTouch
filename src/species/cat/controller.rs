@@ -4,11 +4,21 @@ use std::f32::consts::PI;
 use crate::math::{damp_angle, damp_spring, exp_alpha, lerp, smoothstep, wrap_angle, Vec2};
 
 use super::gesture::GestureDetector;
-use super::{CatState, Coat, PawSide, SCALE_LARGE};
+use super::{CatState, Coat, DragStyle, PawSide, SCALE_LARGE};
+use crate::species::appearance::AppearanceConfig;
+use crate::species::SoundCue;
 
 struct CursorSample {
     pos: Vec2,
     time: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct SkidMark {
+    pub(super) world_pos: Vec2,
+    pub(super) dir: Vec2,
+    pub(super) age: f32,
+    pub(super) duration: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -92,20 +102,36 @@ pub struct CatController {
     pub(super) foot_pin_blend: f32,
     wake_accum: f32,
 
-    // Push-yarn interactive state
+    // Push-yarn / Cardboard-scratch interactive drag state
     left_down: bool,
     drag_start: Vec2,
     pub(super) dragging_yarn: bool,
+    pub drag_style: DragStyle,
     pub(super) yarn_alpha: f32,
     pub(super) yarn_angle: f32,
+    pub(super) scratch_drag_blend: f32,
+    pub(super) scratch_rake_phase: f32,
+    last_scratch_pos: Vec2,
+    scratch_sound_cd: f32,
+    pub(super) scratches: Vec<SkidMark>,
 
     pub system_loading: bool,
 
     pub coat: Coat,
+    pub appearance: AppearanceConfig,
     pub scale: f32,
     pub paused: bool,
     pub show_dot: bool,
     pub show_bones: bool,
+
+    // Skid claw marks & vertical upward pounce leap
+    pub(super) skids: Vec<SkidMark>,
+    skid_cooldown: f32,
+    pub(super) skid_brake_timer: f32,
+    leap_cooldown: f32,
+    prev_cursor_vel_y: f32,
+
+    pub(super) pending_sound: Option<SoundCue>,
 
     gesture: GestureDetector,
     pending_swat: Option<PawSide>,
@@ -167,14 +193,27 @@ impl CatController {
             left_down: false,
             drag_start: start_pos,
             dragging_yarn: false,
+            drag_style: DragStyle::YarnBall,
             yarn_alpha: 0.0,
             yarn_angle: 0.0,
+            scratch_drag_blend: 0.0,
+            scratch_rake_phase: 0.0,
+            last_scratch_pos: start_pos,
+            scratch_sound_cd: 0.0,
+            scratches: Vec::with_capacity(16),
             system_loading: false,
             coat: Coat::Black,
+            appearance: AppearanceConfig::default(),
             scale: SCALE_LARGE,
             paused: false,
             show_dot: true,
             show_bones: false,
+            skids: Vec::with_capacity(6),
+            skid_cooldown: 0.0,
+            skid_brake_timer: 0.0,
+            leap_cooldown: 0.0,
+            prev_cursor_vel_y: 0.0,
+            pending_sound: None,
             gesture: GestureDetector::new(),
             pending_swat: None,
         }
@@ -220,6 +259,7 @@ impl CatController {
         if self.left_down {
             if !self.dragging_yarn && pos.sub(self.drag_start).len() > 18.0 {
                 self.dragging_yarn = true;
+                self.last_scratch_pos = self.pos;
                 self.idle_timer = 0.0;
                 if matches!(
                     self.state,
@@ -234,13 +274,16 @@ impl CatController {
             }
             if self.dragging_yarn {
                 let delta = pos.sub(prev_cursor);
+                let dlen = delta.len();
                 let dir_sign = if delta.x.abs() >= delta.y.abs() {
                     delta.x.signum()
                 } else {
                     delta.y.signum()
                 };
-                self.yarn_angle +=
-                    delta.len() * 0.055 * if dir_sign == 0.0 { 1.0 } else { dir_sign };
+                self.yarn_angle += dlen * 0.055 * if dir_sign == 0.0 { 1.0 } else { dir_sign };
+                if self.drag_style == DragStyle::Cardboard {
+                    self.scratch_rake_phase += dlen * 0.14;
+                }
             }
         }
 
@@ -293,6 +336,7 @@ impl CatController {
                         base_yaw: self.yaw,
                     };
                 } else {
+                    self.pending_sound = Some(SoundCue::Purr);
                     self.state = CatState::Purr {
                         timer: 0.0,
                         duration: 2.6,
@@ -327,6 +371,7 @@ impl CatController {
             PawSide::Both => 0.68,
             _ => 0.58,
         };
+        self.pending_sound = Some(SoundCue::PawTap);
         self.state = CatState::PawSwat {
             side,
             timer: 0.0,
@@ -338,6 +383,9 @@ impl CatController {
         self.idle_timer = 0.0;
         if matches!(self.state, CatState::Dizzy { .. }) {
             return;
+        }
+        if loud {
+            self.pending_sound = Some(SoundCue::Meow);
         }
         self.state = CatState::Meow {
             timer: 0.0,
@@ -408,6 +456,20 @@ impl CatController {
     pub fn update(&mut self, dt: f32) {
         let dt = dt.clamp(0.001, 0.05);
         self.time += dt;
+        self.skid_cooldown = (self.skid_cooldown - dt).max(0.0);
+        self.skid_brake_timer = (self.skid_brake_timer - dt).max(0.0);
+        self.leap_cooldown = (self.leap_cooldown - dt).max(0.0);
+        self.scratch_sound_cd = (self.scratch_sound_cd - dt).max(0.0);
+
+        for skid in &mut self.skids {
+            skid.age += dt;
+        }
+        self.skids.retain(|s| s.age < s.duration);
+
+        for sc in &mut self.scratches {
+            sc.age += dt;
+        }
+        self.scratches.retain(|s| s.age < s.duration);
 
         if let Some(last) = self.cursor_hist.back() {
             if self.time - last.time > 0.06 {
@@ -415,8 +477,90 @@ impl CatController {
             }
         }
 
-        let target_yarn_alpha = if self.dragging_yarn { 1.0 } else { 0.0 };
+        // Detect rapid upward vertical cursor acceleration above the cat ->
+        // Tier 1 (38..220 px above): snappy height-adaptive direct ballistic LeapPounce!
+        // Tier 2 (>220 px above): cute JumpPrep butt-wiggle calibration -> explosive Super LeapPounce!
+        let up_accel = (self.prev_cursor_vel_y - self.cursor_vel.y) / dt;
+        self.prev_cursor_vel_y = self.cursor_vel.y;
+        let can_leap = matches!(
+            self.state,
+            CatState::Idle | CatState::Walk | CatState::Trot | CatState::Run | CatState::Sit
+        ) && !self.dragging_yarn
+            && self.leap_cooldown <= 0.0
+            && self.sleep_blend < 0.25;
+        let dy_above = self.pos.y - self.cursor.y;
+        let dy_projected = dy_above + (-self.cursor_vel.y).max(0.0) * 0.10;
+        let vertical_dominant = (-self.cursor_vel.y) > self.cursor_vel.x.abs() * 0.78;
+        if can_leap
+            && vertical_dominant
+            && dy_above > 38.0
+            && dy_above < 1400.0
+            && ((self.cursor_vel.y < -480.0 && up_accel > 1100.0) || self.cursor_vel.y < -700.0)
+        {
+            self.idle_timer = 0.0;
+            self.leap_cooldown = 1.65;
+            if dy_above > 210.0 || dy_projected > 320.0 {
+                // High target (or explosive high upward flick) -> calibrate first with adorable butt-wiggle JumpPrep!
+                self.state = CatState::JumpPrep {
+                    timer: 0.0,
+                    duration: 0.54,
+                };
+            } else {
+                // Snappy height-adaptive ballistic leap directly to the cursor!
+                let reach = 42.0 * self.scale;
+                let to_c = self.cursor.sub(self.pos);
+                let dist = to_c.len();
+                let landing_dist = (dist - reach * 0.48).max(20.0);
+                let target_pos = if dist > 1.0 {
+                    self.pos.add(to_c.scale(landing_dist / dist))
+                } else {
+                    self.pos
+                };
+                let h_norm = ((dy_projected - 60.0) / 205.0).clamp(0.0, 1.0);
+                let peak_height = lerp(20.0, 36.0, h_norm);
+                let air_dur = lerp(0.34, 0.45, h_norm);
+                self.pending_sound = Some(SoundCue::PawTap);
+                self.state = CatState::LeapPounce {
+                    timer: 0.0,
+                    crouch_dur: 0.075,
+                    air_dur,
+                    land_dur: 0.11,
+                    start_pos: self.pos,
+                    target_pos,
+                    peak_height,
+                    super_leap: false,
+                };
+            }
+        }
+
+        let want_yarn = self.dragging_yarn && self.drag_style == DragStyle::YarnBall;
+        let want_cardboard = self.dragging_yarn && self.drag_style == DragStyle::Cardboard;
+        let target_yarn_alpha = if want_yarn { 1.0 } else { 0.0 };
         self.yarn_alpha = lerp(self.yarn_alpha, target_yarn_alpha, exp_alpha(12.0, dt));
+        let target_scratch_blend = if want_cardboard { 1.0 } else { 0.0 };
+        self.scratch_drag_blend = lerp(self.scratch_drag_blend, target_scratch_blend, exp_alpha(12.0, dt));
+        if want_cardboard {
+            self.scratch_rake_phase += dt * 11.5;
+            let moved_since = self.pos.sub(self.last_scratch_pos);
+            let moved_dist = moved_since.len();
+            if moved_dist >= 24.0 * self.scale {
+                let dir = moved_since.scale(1.0 / moved_dist);
+                if self.scratches.len() >= 14 {
+                    self.scratches.remove(0);
+                }
+                self.scratches.push(SkidMark {
+                    world_pos: self.pos.add(dir.scale(10.0 * self.scale)),
+                    dir,
+                    age: 0.0,
+                    duration: 1.45,
+                });
+                self.last_scratch_pos = self.pos;
+                if self.scratch_sound_cd <= 0.0 {
+                    self.pending_sound = Some(SoundCue::PawTap);
+                    self.scratch_sound_cd = 0.28;
+                }
+            }
+        }
 
         match &mut self.state {
             CatState::PawSwat {
@@ -510,6 +654,60 @@ impl CatController {
                     self.state = CatState::Idle;
                 }
             }
+            CatState::JumpPrep { timer, duration } => {
+                *timer += dt;
+                let dy_now = self.pos.y - self.cursor.y;
+                if dy_now < 55.0 {
+                    // Cursor dropped back down near cat during wiggle -> cat naturally cancels the jump!
+                    self.state = CatState::Idle;
+                } else if *timer >= *duration {
+                    // Explosive super ballistic leap straight out of the wiggle ALL THE WAY directly to the cursor!
+                    let reach = 42.0 * self.scale;
+                    let to_c = self.cursor.sub(self.pos);
+                    let dist = to_c.len();
+                    let landing_dist = (dist - reach * 0.45).max(40.0);
+                    let target_pos = if dist > 1.0 {
+                        self.pos.add(to_c.scale(landing_dist / dist))
+                    } else {
+                        self.pos
+                    };
+                    let span_norm = ((landing_dist - 200.0) / 700.0).clamp(0.0, 1.0);
+                    let air_dur = lerp(0.45, 0.68, span_norm);
+                    self.pending_sound = Some(SoundCue::PawTap);
+                    self.state = CatState::LeapPounce {
+                        timer: 0.0,
+                        crouch_dur: 0.0,
+                        air_dur,
+                        land_dur: 0.14,
+                        start_pos: self.pos,
+                        target_pos,
+                        peak_height: 43.0,
+                        super_leap: true,
+                    };
+                }
+            }
+            CatState::LeapPounce {
+                timer,
+                crouch_dur,
+                air_dur,
+                land_dur,
+                start_pos,
+                target_pos,
+                ..
+            } => {
+                *timer += dt;
+                let total = *crouch_dur + *air_dur + *land_dur;
+                if *timer >= total {
+                    let dir = target_pos.sub(*start_pos).normalized();
+                    self.pos = *target_pos;
+                    self.vel = dir.scale(48.0);
+                    for i in 0..4 {
+                        self.foot_world[i] = rest_foot_world(i, self.yaw);
+                    }
+                    self.foot_step = [None; 4];
+                    self.state = CatState::Idle;
+                }
+            }
             _ => {}
         }
 
@@ -532,9 +730,96 @@ impl CatController {
             let to_lead = lead_pos.sub(self.pos);
             let dist = to_lead.len();
 
-            if dist > reach * 0.92 {
+            if matches!(self.state, CatState::JumpPrep { .. }) {
+                // Planted on the floor aiming up at the high cursor while wiggling!
+                self.vel = self.vel.lerp(Vec2::default(), exp_alpha(18.0, dt));
+                let desired_yaw = to_lead.y.atan2(to_lead.x);
+                damp_angle(&mut self.yaw, &mut self.yaw_vel, desired_yaw, 16.0, dt);
+                turned_yaw = true;
+            } else if let CatState::LeapPounce {
+                timer,
+                crouch_dur,
+                air_dur,
+                start_pos,
+                ref mut target_pos,
+                super_leap,
+                ..
+            } = self.state
+            {
+                // True ballistic parabolic leap directly from start_pos -> target_pos (cursor)!
+                let flight_dir = target_pos.sub(start_pos);
+                let desired_yaw = if flight_dir.len() > 2.0 {
+                    flight_dir.y.atan2(flight_dir.x)
+                } else {
+                    to_lead.y.atan2(to_lead.x)
+                };
+                damp_angle(&mut self.yaw, &mut self.yaw_vel, desired_yaw, 16.0, dt);
+                turned_yaw = true;
+
+                if timer < crouch_dur {
+                    // Brief spring crouch before takeoff
+                    self.vel = self.vel.lerp(Vec2::default(), exp_alpha(20.0, dt));
+                } else if timer < crouch_dur + air_dur {
+                    let air_u = ((timer - crouch_dur) / air_dur).clamp(0.0, 1.0);
+                    // Mild early homing while ascending so a still-moving cursor gets tracked all the way to its exact position
+                    if air_u < 0.52 {
+                        let to_cur_from_start = self.cursor.sub(start_pos);
+                        let d_span = to_cur_from_start.len();
+                        let desired_land = if d_span > 1.0 {
+                            let land_d = (d_span - reach * 0.46).max(20.0);
+                            start_pos.add(to_cur_from_start.scale(land_d / d_span))
+                        } else {
+                            start_pos
+                        };
+                        let home_rate = if super_leap { 7.0 } else { 5.5 };
+                        *target_pos = target_pos.lerp(desired_land, exp_alpha(home_rate, dt));
+                    }
+                    // Smooth ballistic horizontal travel (fast launch, crisp touchdown at target_pos!)
+                    let travel_u = 1.0 - (1.0 - air_u).powf(1.25);
+                    let next_pos = start_pos.lerp(*target_pos, travel_u);
+                    self.vel = next_pos.sub(self.pos).scale(1.0 / dt);
+                    self.pos = next_pos;
+                } else {
+                    // Touchdown cushion right at target_pos
+                    self.pos = *target_pos;
+                    self.vel = self.vel.lerp(Vec2::default(), exp_alpha(18.0, dt));
+                }
+            } else if self.skid_brake_timer > 0.0 {
+                // Authentic claw-dug-in braking slide: firm friction slows the cat ~25-35px across the
+                // straight cardboard claw tracks so both cat and scratches stay framed cleanly!
+                self.vel = self.vel.lerp(Vec2::default(), exp_alpha(11.5, dt));
+                self.pos = self.pos.add(self.vel.scale(dt));
+                let desired_yaw = to_lead.y.atan2(to_lead.x);
+                damp_angle(&mut self.yaw, &mut self.yaw_vel, desired_yaw, 5.5, dt);
+                turned_yaw = true;
+            } else if dist > reach * 0.92 {
                 self.turning_in_place = false;
                 let dir = to_lead.normalized();
+
+                // Detect hard high-speed direction reversal (> 110 deg, dot < -0.35) -> brake skid + cardboard claw marks!
+                let cur_speed = self.vel.len();
+                if cur_speed > 230.0 && self.skid_cooldown <= 0.0 && !self.dragging_yarn {
+                    let vel_dir = self.vel.scale(1.0 / cur_speed);
+                    let dot = vel_dir.x * dir.x + vel_dir.y * dir.y;
+                    if dot < -0.35 {
+                        if self.skids.len() >= 6 {
+                            self.skids.remove(0);
+                        }
+                        self.skids.push(SkidMark {
+                            world_pos: self.pos.add(vel_dir.scale(10.0 * self.scale)),
+                            dir: vel_dir,
+                            age: 0.0,
+                            duration: 0.92,
+                        });
+                        // Dig claws in immediately: cap sliding momentum so the cat skids ~25-35px cleanly
+                        self.vel = vel_dir.scale(cur_speed.min(310.0));
+                        self.skid_cooldown = 0.45;
+                        self.skid_brake_timer = 0.28;
+                        self.body_lean_vel -= 4.8;
+                        self.pending_sound = Some(SoundCue::PawTap);
+                    }
+                }
+
                 let target_pos = lead_pos.sub(dir.scale(reach));
                 let follow_rate = if self.dragging_yarn {
                     14.5
@@ -979,6 +1264,20 @@ impl CatController {
                 smoothstep(0.24, 0.50, u) * (1.0 - smoothstep(0.72, 0.94, u)) * 0.20
             }
             CatState::PawSwat { .. } => -0.25,
+            CatState::JumpPrep { .. } => 0.26,
+            CatState::LeapPounce {
+                timer,
+                crouch_dur,
+                air_dur,
+                ..
+            } => {
+                if timer < crouch_dur {
+                    0.22
+                } else {
+                    let air_u = ((timer - crouch_dur) / air_dur.max(0.01)).clamp(0.0, 1.0);
+                    lerp(0.30, -0.20, smoothstep(0.35, 0.90, air_u))
+                }
+            }
             CatState::Run => cursor_look_down * 0.55,
             CatState::Trot => cursor_look_down * 0.78,
             CatState::Loading => -0.14,
