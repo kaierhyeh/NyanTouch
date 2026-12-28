@@ -27,7 +27,7 @@ A lightweight, clean-room procedural 2.5D sticker cat companion for Windows writ
 - **Power-Saving Frame Pacing**: Runs at smooth 60 FPS (dynamic 1 ms multimedia timer only while awake & active) and automatically drops to ~20 FPS while curled up asleep, using only **~13 MB RAM**.
 - **Built-in Bone Visualizer**: Toggle **Show Bones** from the settings panel to inspect the live 5-color skeletal rig.
 
-## 🎮 Interactions & Controls <a href="#にゃんタッチ-nyantouch"><img align="right" height="30" src="https://img.shields.io/badge/-%E2%86%91_TOP-sienna?style=for-the-badge" alt="↑ TOP" /></a>
+## 🎮 Interactions & Controls
 
 | Input / Trigger | Cat Reaction |
 | :--- | :--- |
@@ -45,7 +45,7 @@ A lightweight, clean-room procedural 2.5D sticker cat companion for Windows writ
 - **Left-Click Tray Paw Icon**: Opens the HiDPI rounded **Settings Panel** with 6 visual coat buttons, continuous **Size Slider (`60%–170%`)**, toggle switches (Sticker Cursor Dot, Preview Loading, Show Bones), EN / 繁中 language toggle, Pause/Resume, and Exit—stays open while previewing changes and auto-dismisses when clicking outside or pressing `Esc`.
 - **Right-Click Tray Paw Icon**: Instantly toggles **Pause / Resume** (hides or restores the cat and unhooks input hooks in one click).
 
-## 🚀 Download & Compilation <a href="#にゃんタッチ-nyantouch"><img align="right" height="30" src="https://img.shields.io/badge/-%E2%86%91_TOP-sienna?style=for-the-badge" alt="↑ TOP" /></a>
+## 🚀 Download & Compilation
 
 ### Option 1: Pre-built Binary (Recommended)
 Download `NyanTouch.exe` directly from the [GitHub Releases](../../releases) page and double-click to run—no installation or runtime dependencies required.
@@ -72,7 +72,7 @@ cargo test --release
 
 A minimalist monochrome cat-paw icon will appear in your Windows system tray (bottom-right). Single-instance protection prevents accidental duplicate launches.
 
-## 📊 Performance, Architecture & Roadmap <a href="#にゃんタッチ-nyantouch"><img align="right" height="30" src="https://img.shields.io/badge/-%E2%86%91_TOP-sienna?style=for-the-badge" alt="↑ TOP" /></a>
+## 📊 Performance, Architecture & Roadmap
 
 - **Binary size**: ~765 KB (Release with LTO + strip + embedded multi-size `.ico`, zero external runtime assets)
 - **Memory footprint**: ~13 MB RAM
@@ -128,7 +128,7 @@ A minimalist monochrome cat-paw icon will appear in your Windows system tray (bo
 - **動態省電降頻**：活動時自動啟用 1 ms 精準計時維持流暢 60 FPS，捲曲睡著後自動釋放並降頻至 ~20 FPS，記憶體僅佔 **~13 MB**。
 - **內建骨架檢視模式（Show Bones）**：可從設定面板一鍵開啟 5 色骨架除錯疊層（綠：頭耳、黃：脊椎、紅/青：左右四肢、紫：12 節尾巴）。
 
-## 🎮 互動動作與操作方式 <a href="#にゃんタッチ-nyantouch-桌面貓咪游標"><img align="right" height="30" src="https://img.shields.io/badge/-%E2%86%91_TOP-sienna?style=for-the-badge" alt="↑ TOP" /></a>
+## 🎮 互動動作與操作方式
 
 | 觸發方式 | 貓咪互動表現 |
 | :--- | :--- |
@@ -146,7 +146,7 @@ A minimalist monochrome cat-paw icon will appear in your Windows system tray (bo
 - **左鍵點擊黑白灰貓掌縮圖**：彈出自動 HiDPI 圓角**設定卡片面板**，內含 6 顆視覺化毛色按鈕（可連續點擊即時試穿不自動關閉）、**無段大小滑動拉桿（`60%–170%`）**、貼紙定位點／常駐載入／顯示骨架開關、EN / 繁中語言即時切換，以及暫停與結束按鈕（點擊面板外部或按 `Esc` 自動收合）。
 - **右鍵點擊縮圖**：一鍵直接**暫停 / 繼續**（快速隱藏或恢復貓咪與定位點）。
 
-## 🚀 下載與編譯 <a href="#にゃんタッチ-nyantouch-桌面貓咪游標"><img align="right" height="30" src="https://img.shields.io/badge/-%E2%86%91_TOP-sienna?style=for-the-badge" alt="↑ TOP" /></a>
+## 🚀 下載與編譯
 
 ### 方式一：直接下載執行檔（最推薦）
 前往本專案的 [GitHub Releases](../../releases) 頁面下載 `NyanTouch.exe`，雙擊即可直接執行，免安裝任何執行環境。
@@ -173,7 +173,7 @@ cargo test --release
 
 啟動後 Windows 右下角系統匣會出現極簡黑白灰貓掌縮圖（內建單一實例防呆機制，重複點擊不會開啟多隻重疊）。
 
-## 📊 效能、模組架構與未來規劃 <a href="#にゃんタッチ-nyantouch-桌面貓咪游標"><img align="right" height="30" src="https://img.shields.io/badge/-%E2%86%91_TOP-sienna?style=for-the-badge" alt="↑ TOP" /></a>
+## 📊 效能、模組架構與未來規劃
 
 - **執行檔大小**：約 765 KB（開啟 LTO、strip 並內嵌多尺寸 `.ico`，無外部執行期素材）
 - **記憶體佔用**：約 13 MB RAM
