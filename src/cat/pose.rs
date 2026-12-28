@@ -446,28 +446,33 @@ impl CatController {
             ];
             let yaw_rel = self.head_yaw_rel * (1.0 - roll_blend);
             let tilt = self.head_tilt_roll * (1.0 - roll_blend);
+            let ear_nod = self.head_pitch * 0.40 * (1.0 - roll_blend);
             [
                 head_local.add(
                     stand_pts[0]
                         .lerp(roll_pts[0], roll_blend)
+                        .rotate_z(ear_nod)
                         .rotate_x(tilt)
                         .rotate_y(yaw_rel),
                 ),
                 head_local.add(
                     stand_pts[1]
                         .lerp(roll_pts[1], roll_blend)
+                        .rotate_z(ear_nod)
                         .rotate_x(tilt)
                         .rotate_y(yaw_rel),
                 ),
                 head_local.add(
                     stand_pts[2]
                         .lerp(roll_pts[2], roll_blend)
+                        .rotate_z(ear_nod)
                         .rotate_x(tilt)
                         .rotate_y(yaw_rel),
                 ),
                 head_local.add(
                     stand_pts[3]
                         .lerp(roll_pts[3], roll_blend)
+                        .rotate_z(ear_nod)
                         .rotate_x(tilt)
                         .rotate_y(yaw_rel),
                 ),
@@ -887,11 +892,12 @@ impl CatController {
         let fx_impact_r_world = fx_impact_r.map(|(p, a)| (xform(p), a));
 
         let to_cur = self.cursor.sub(self.pos);
+        let look_down_bias = (-self.head_pitch * 1.45).clamp(0.0, 0.36);
         let eye_look = if to_cur.len() > 8.0 {
             let n = to_cur.normalized();
-            Vec2::new(n.x * 0.92, n.y * 0.55)
+            Vec2::new(n.x * 0.92, (n.y * 0.50 + look_down_bias).clamp(-0.65, 0.82))
         } else {
-            Vec2::default()
+            Vec2::new(0.0, look_down_bias)
         };
 
         let shadow_scale = (1.0 - (run_hop + jump_y) * 0.015).clamp(0.65, 1.15);
@@ -930,7 +936,6 @@ impl CatController {
             fx_impact_r: fx_impact_r_world,
             fx_yarn,
             shadow_scale,
-            body_stretch,
             roll_blend,
             sleep_blend: sleep,
         }

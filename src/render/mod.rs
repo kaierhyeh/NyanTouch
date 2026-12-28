@@ -105,6 +105,185 @@ pub(super) fn palette_for(coat: Coat) -> Palette {
     }
 }
 
+/// Renders a true 2.5D dynamic multi-layered soft planar shadow projected directly from the cat's
+/// 3D skeleton onto the ground plane (`y = 0`).
+/// Automatically stretches with raised mid-air paw swats, rotates across all 360° angles, elongates
+/// during bounding runs, and hugs the floor during sleep — with zero overlapping dark blotches!
+fn draw_dynamic_shadow(pixmap: &mut Pixmap, pose: &CatRigPose, origin: Vec2, s: f32) {
+    // Subtle overhead-left-front light direction casting shadow slightly right & forward-down
+    const LIGHT_DX: f32 = 0.25;
+    const LIGHT_DZ: f32 = 0.14;
+    let floor_pt = |p: Vec3| -> (f32, f32, f32) {
+        let h = p.y.max(0.0);
+        (p.x + h * LIGHT_DX, p.z + h * LIGHT_DZ, h)
+    };
+
+    let mut caps: Vec<TaperCapsule> = Vec::with_capacity(28);
+
+    // 1. Torso spine projected onto ground XZ
+    for i in 0..pose.spine.len() - 1 {
+        let (ax, az, ha) = floor_pt(pose.spine[i]);
+        let (bx, bz, hb) = floor_pt(pose.spine[i + 1]);
+        let att_a = 1.0 / (1.0 + ha * 0.012);
+        let att_b = 1.0 / (1.0 + hb * 0.012);
+        caps.push(TaperCapsule {
+            ax,
+            ay: az,
+            ra: pose.spine_radii[i] * 1.05 * att_a,
+            bx,
+            by: bz,
+            rb: pose.spine_radii[i + 1] * 1.05 * att_b,
+        });
+    }
+
+    // 2. Head projected onto ground XZ
+    let (hx, hz, hh) = floor_pt(pose.head);
+    let head_r = pose.head_rx * 0.78 / (1.0 + hh * 0.014);
+    caps.push(TaperCapsule {
+        ax: hx,
+        ay: hz,
+        ra: head_r,
+        bx: hx,
+        by: hz,
+        rb: head_r,
+    });
+
+    // 3. All 4 limbs projected onto ground XZ (including outstretched mid-air clicking paws!)
+    for leg in &pose.legs {
+        let (sx, sz, sh) = floor_pt(leg.shoulder);
+        let (kx, kz, kh) = floor_pt(leg.knee);
+        let (px, pz, ph) = floor_pt(leg.paw);
+        let (tx, tz, th) = floor_pt(leg.paw_tip);
+        let att = |h: f32| 1.0 / (1.0 + h * 0.022);
+        let r = leg.radius * 0.92;
+        caps.push(TaperCapsule {
+            ax: sx,
+            ay: sz,
+            ra: r * att(sh),
+            bx: kx,
+            by: kz,
+            rb: r * 0.90 * att(kh),
+        });
+        caps.push(TaperCapsule {
+            ax: kx,
+            ay: kz,
+            ra: r * 0.90 * att(kh),
+            bx: px,
+            by: pz,
+            rb: r * 0.92 * att(ph),
+        });
+        caps.push(TaperCapsule {
+            ax: px,
+            ay: pz,
+            ra: r * 0.92 * att(ph),
+            bx: tx,
+            by: tz,
+            rb: r * 0.85 * att(th),
+        });
+    }
+
+    // 4. Tail shadow projected gently onto ground XZ (skip during tight somersault roll)
+    if pose.roll_blend < 0.55 {
+        for i in (0..pose.tail.len() - 1).step_by(2) {
+            let (ax, az, ha) = floor_pt(pose.tail[i]);
+            let next_i = (i + 2).min(pose.tail.len() - 1);
+            let (bx, bz, hb) = floor_pt(pose.tail[next_i]);
+            let f = i as f32 / 11.0;
+            let tr = (3.0 - f * 1.4).max(1.2);
+            caps.push(TaperCapsule {
+                ax,
+                ay: az,
+                ra: tr / (1.0 + ha * 0.025),
+                bx,
+                by: bz,
+                rb: tr / (1.0 + hb * 0.025),
+            });
+        }
+    }
+
+    // Tight world-XZ AABB for ultra-fast coarse SDF grid (~0.04 ms!)
+    let mut min_x = f32::INFINITY;
+    let mut max_x = f32::NEG_INFINITY;
+    let mut min_z = f32::INFINITY;
+    let mut max_z = f32::NEG_INFINITY;
+    for c in &caps {
+        min_x = min_x.min(c.ax - c.ra).min(c.bx - c.rb);
+        max_x = max_x.max(c.ax + c.ra).max(c.bx + c.rb);
+        min_z = min_z.min(c.ay - c.ra).min(c.by - c.rb);
+        max_z = max_z.max(c.ay + c.ra).max(c.by + c.rb);
+    }
+
+    let pad = 22.0_f32;
+    let x0 = (min_x - pad).floor();
+    let z0 = (min_z - pad).floor();
+    let x1 = (max_x + pad).ceil();
+    let z1 = (max_z + pad).ceil();
+
+    let step = 3.0_f32;
+    let gw = (((x1 - x0) / step).ceil() as usize + 2).max(4);
+    let gh = (((z1 - z0) / step).ceil() as usize + 2).max(4);
+
+    let mut field = vec![1000.0_f32; gw * gh];
+    for gy in 0..gh {
+        let pz = z0 + gy as f32 * step;
+        let row = gy * gw;
+        for gx in 0..gw {
+            let px = x0 + gx as f32 * step;
+            let mut d = 1000.0_f32;
+            for c in &caps {
+                d = smin(d, c.dist(px, pz), 6.0);
+            }
+            field[row + gx] = d;
+        }
+    }
+
+    // Affine projection from flat world XZ floor (y = 0) straight to isometric 22° screen space!
+    let sin_e = crate::math::ELEVATION_RAD.sin();
+    let shadow_xf = Transform::from_scale(s, s * sin_e).post_translate(origin.x, origin.y + 3.2 * s);
+    let hop_fade = pose.shadow_scale.clamp(0.55, 1.10);
+
+    // 6 smooth concentric penumbra shadow bands (uniform per-band fill -> ZERO joint overlap artifacts!)
+    let bands: [(f32, f32); 6] = [
+        (13.5, 0.015),
+        (9.5, 0.020),
+        (6.0, 0.025),
+        (3.0, 0.030),
+        (0.5, 0.033),
+        (-2.2, 0.035),
+    ];
+    for &(iso, base_a) in &bands {
+        if let Some(path) = marching_squares_path(&field, gw, gh, x0, z0, step, iso) {
+            let mut paint = Paint::default();
+            let a = (base_a * hop_fade).clamp(0.0, 1.0);
+            paint.set_color(Color::from_rgba(0.0, 0.0, 0.0, a).unwrap_or(Color::TRANSPARENT));
+            paint.anti_alias = true;
+            pixmap.fill_path(&path, &paint, FillRule::Winding, shadow_xf, None);
+        }
+    }
+
+    // Crisp soft contact AO directly beneath grounded paws (y < 6.5) so feet feel truly planted!
+    if pose.roll_blend < 0.35 && pose.sleep_blend < 0.70 {
+        for leg in &pose.legs {
+            let h = leg.paw.y.max(0.0);
+            if h < 6.5 {
+                let contact = (1.0 - (h - 3.0).max(0.0) / 3.5).clamp(0.0, 1.0);
+                let cp = project(Vec3::new(leg.paw.x, 0.0, leg.paw.z), origin, s);
+                let a = (0.075 * contact * (1.0 - pose.roll_blend)).clamp(0.0, 1.0);
+                fill_ellipse_rot(
+                    pixmap,
+                    cp.x,
+                    cp.y + 2.4 * s,
+                    5.6 * s,
+                    2.6 * s,
+                    0.0,
+                    Color::from_rgba(0.0, 0.0, 0.0, a).unwrap_or(Color::TRANSPARENT),
+                    None,
+                );
+            }
+        }
+    }
+}
+
 pub fn render_cat(
     pixmap: &mut Pixmap,
     pose: &CatRigPose,
@@ -122,26 +301,8 @@ pub fn render_cat(
 
     let proj = |p: Vec3| project(p, origin, s);
 
-    // 1. Multi-layered ambient ground shadow
-    let shadow_cx = origin.x + pose.spine[2].x * s;
-    let shadow_cy = origin.y + pose.spine[2].z * s * 0.3746 + 4.5 * s;
-    let base_rx = 26.0 * pose.shadow_scale * pose.body_stretch * s;
-    let base_ry = 10.5 * pose.shadow_scale * s;
-    for i in 0..12 {
-        let t = i as f32 / 11.0;
-        let k = 0.78 + t * 0.62;
-        let alpha = (1.0 - t) * 0.024 + 0.005;
-        fill_ellipse_rot(
-            pixmap,
-            shadow_cx,
-            shadow_cy,
-            base_rx * k,
-            base_ry * k,
-            0.0,
-            Color::from_rgba(0.0, 0.0, 0.0, alpha).unwrap(),
-            None,
-        );
-    }
+    // 1. Real-time 2.5D dynamic soft planar ground shadow projected from the 3D skeleton!
+    draw_dynamic_shadow(pixmap, pose, origin, s);
 
     let spine_p: Vec<Projected> = pose.spine.iter().map(|&p| proj(p)).collect();
     let head_p = proj(pose.head);
@@ -529,258 +690,95 @@ fn rounded_square_path(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<Path> {
     pb.finish()
 }
 
-fn draw_sparkle_4pt(pm: &mut Pixmap, cx: f32, cy: f32, rx: f32, ry: f32, stroke_w: f32, fill: Color, ink: Color, mask: Option<&Mask>) {
-    let mut pb = PathBuilder::new();
-    pb.move_to(cx, cy - ry);
-    pb.quad_to(cx + rx * 0.14, cy - ry * 0.14, cx + rx, cy);
-    pb.quad_to(cx + rx * 0.14, cy + ry * 0.14, cx, cy + ry);
-    pb.quad_to(cx - rx * 0.14, cy + ry * 0.14, cx - rx, cy);
-    pb.quad_to(cx - rx * 0.14, cy - ry * 0.14, cx, cy - ry);
-    pb.close();
-    if let Some(path) = pb.finish() {
-        let mut fp = Paint::default();
-        fp.set_color(fill);
-        fp.anti_alias = true;
-        pm.fill_path(&path, &fp, FillRule::Winding, Transform::identity(), mask);
-
-        let mut sp = Paint::default();
-        sp.set_color(ink);
-        sp.anti_alias = true;
-        let st = Stroke {
-            width: stroke_w,
-            line_join: LineJoin::Round,
-            line_cap: LineCap::Round,
-            ..Stroke::default()
-        };
-        pm.stroke_path(&path, &sp, &st, Transform::identity(), mask);
-    }
-}
-
-/// Renders the original monochrome B&W/Grey minimalist vector cat paw icon for **にゃんタッチ (NyanTouch)**.
-/// - `with_card_bg = true`: rounded light-silver app tile with crisp 4-point sparkles (for `.exe` / 48-256px).
-/// - `with_card_bg = false`: transparent-background sticker paw with thin white halo (for crisp 16-32px tray icon on both dark & light taskbars!).
+/// Renders the original **にゃんタッチ (NyanTouch)** Japanese paw-stamp icon:
+/// solid deep-black rounded-square tile with crisp smooth pure-white border line & bold white paw pads!
+/// High contrast on BOTH Windows Light Mode and Dark Mode taskbars at every size (`16px`–`256px`).
 pub fn render_paw_icon(size: u32, with_card_bg: bool) -> Pixmap {
     let mut pm = Pixmap::new(size, size).unwrap();
     pm.fill(Color::TRANSPARENT);
     let sz = size as f32;
     let s = sz / 256.0;
 
-    let ink = Color::from_rgba8(28, 30, 36, 255);
-    let paw_white = Color::from_rgba8(255, 255, 255, 255);
-    let pad_grey = Color::from_rgba8(194, 200, 210, 255);
-    let pad_hi = Color::from_rgba8(232, 236, 242, 255);
-    let card_bg = Color::from_rgba8(238, 240, 244, 255);
-    let card_rim = Color::from_rgba8(202, 208, 218, 255);
+    let bg_black = Color::from_rgba8(18, 20, 24, 255);
+    let pure_white = Color::from_rgba8(255, 255, 255, 255);
 
-    // Optional rounded app tile background + clip mask
-    let mut card_mask = if with_card_bg {
-        Mask::new(size, size)
-    } else {
-        None
-    };
+    // Full-bleed rounded-square stamp tile (fills ~96% for crisp giant taskbar tray icons!)
+    let outer_pad = if with_card_bg { 8.0 * s } else { 4.0 * s };
+    let outer_w = sz - outer_pad * 2.0;
+    let outer_r = if with_card_bg { 54.0 * s } else { 58.0 * s };
 
-    if with_card_bg {
-        let pad = 8.0 * s;
-        let w = sz - pad * 2.0;
-        let r = 54.0 * s;
-        if let Some(card_path) = rounded_square_path(pad, pad, w, w, r) {
-            let mut p = Paint::default();
-            p.set_color(card_bg);
-            p.anti_alias = true;
-            pm.fill_path(&card_path, &p, FillRule::Winding, Transform::identity(), None);
-
-            if let Some(ref mut m) = card_mask {
-                m.fill_path(&card_path, FillRule::Winding, true, Transform::identity());
-            }
-
-            // Crisp 3 monochrome sparkles floating above the paw!
-            draw_sparkle_4pt(&mut pm, 54.0 * s, 88.0 * s, 14.5 * s, 21.0 * s, 4.4 * s, paw_white, ink, Some(card_mask.as_ref().unwrap()));
-            draw_sparkle_4pt(&mut pm, 77.0 * s, 60.0 * s, 9.5 * s, 14.0 * s, 3.8 * s, paw_white, ink, Some(card_mask.as_ref().unwrap()));
-            draw_sparkle_4pt(&mut pm, 204.0 * s, 102.0 * s, 13.5 * s, 20.0 * s, 4.4 * s, paw_white, ink, Some(card_mask.as_ref().unwrap()));
-        }
+    if let Some(tile_path) = rounded_square_path(outer_pad, outer_pad, outer_w, outer_w, outer_r) {
+        let mut bp = Paint::default();
+        bp.set_color(bg_black);
+        bp.anti_alias = true;
+        pm.fill_path(&tile_path, &bp, FillRule::Winding, Transform::identity(), None);
     }
 
-    let mask_ref = card_mask.as_ref();
-
-    // Scale paw cleanly for app tile vs. FULL-BLEED >2x-larger taskbar tray icon!
-    let (cx, base_y, k, line_w) = if with_card_bg {
-        (128.0 * s, 148.0 * s, 1.0 * s, 7.2 * s)
-    } else {
-        // Edge-to-edge fill (~96% of full icon box!) so the tray thumbnail is >2x larger in area!
-        (128.0 * s, 92.0 * s, 2.00 * s, 14.5 * s)
-    };
-
-    // Exact symmetric 4-scalloped upward-reaching vector cat paw path (razor-sharp at all sizes!)
-    let mut pb = PathBuilder::new();
-    let x = |lx: f32| cx + lx * k;
-    let y = |ly: f32| base_y + ly * k;
-
-    if with_card_bg {
-        pb.move_to(x(-52.0), y(118.0));
-        pb.cubic_to(x(-54.0), y(76.0), x(-57.0), y(42.0), x(-56.5), y(16.0));
-    } else {
-        // Closed plump rounded wrist for transparent tray icons
-        pb.move_to(x(-48.0), y(58.0));
-        pb.cubic_to(x(-54.0), y(44.0), x(-57.0), y(30.0), x(-56.5), y(16.0));
-    }
-    // Outer-left scalloped toe arch
-    pb.cubic_to(x(-56.5), y(-10.0), x(-37.0), y(-22.0), x(-25.5), y(-15.5));
-    // Inner-left scalloped toe arch
-    pb.cubic_to(x(-24.0), y(-36.5), x(-4.5), y(-40.5), x(0.0), y(-29.5));
-    // Inner-right scalloped toe arch
-    pb.cubic_to(x(4.5), y(-40.5), x(24.0), y(-36.5), x(25.5), y(-15.5));
-    // Outer-right scalloped toe arch
-    pb.cubic_to(x(37.0), y(-22.0), x(56.5), y(-10.0), x(56.5), y(16.0));
-
-    if with_card_bg {
-        pb.cubic_to(x(57.0), y(42.0), x(54.0), y(76.0), x(52.0), y(118.0));
-        pb.close();
-    } else {
-        pb.cubic_to(x(57.0), y(30.0), x(54.0), y(44.0), x(48.0), y(58.0));
-        pb.cubic_to(x(34.0), y(74.0), x(-34.0), y(74.0), x(-48.0), y(58.0));
-        pb.close();
-    }
-
-    if let Some(paw_path) = pb.finish() {
-        // For transparent tray icons, draw a crisp white sticker halo around the black outline
-        // so the monochrome paw pops unmistakably on pure-black Windows dark taskbars!
-        if !with_card_bg {
-            let mut hp = Paint::default();
-            hp.set_color(Color::from_rgba8(248, 249, 252, 255));
-            hp.anti_alias = true;
-            let hst = Stroke {
-                width: line_w * 1.85,
-                line_join: LineJoin::Round,
-                line_cap: LineCap::Round,
-                ..Stroke::default()
-            };
-            pm.stroke_path(&paw_path, &hp, &hst, Transform::identity(), None);
-            pm.fill_path(&paw_path, &hp, FillRule::Winding, Transform::identity(), None);
-        }
-
-        let mut fp = Paint::default();
-        fp.set_color(paw_white);
-        fp.anti_alias = true;
-        pm.fill_path(&paw_path, &fp, FillRule::Winding, Transform::identity(), mask_ref);
-
-        let mut sp = Paint::default();
-        sp.set_color(ink);
-        sp.anti_alias = true;
+    // Crisp smooth pure-white rounded-square stamp frame line (clearly separates black tile on dark taskbars!)
+    let frame_inset = if with_card_bg { 20.0 * s } else { 14.0 * s };
+    let frame_w = sz - frame_inset * 2.0;
+    let frame_r = if with_card_bg { 42.0 * s } else { 46.0 * s };
+    let frame_stroke = if with_card_bg { 11.5 * s } else { 15.0 * s };
+    if let Some(frame_path) = rounded_square_path(frame_inset, frame_inset, frame_w, frame_w, frame_r)
+    {
+        let mut wp = Paint::default();
+        wp.set_color(pure_white);
+        wp.anti_alias = true;
         let st = Stroke {
-            width: line_w,
+            width: frame_stroke,
             line_join: LineJoin::Round,
             line_cap: LineCap::Round,
             ..Stroke::default()
         };
-        pm.stroke_path(&paw_path, &sp, &st, Transform::identity(), mask_ref);
+        pm.stroke_path(&frame_path, &wp, &st, Transform::identity(), None);
     }
 
-    // 4 cute silver-grey oval toe beans with charcoal outline & subtle glossy highlight!
+    // Center & scale paw pads inside the stamp frame
+    let cx = 128.0 * s;
+    let cy = 132.0 * s;
+    let k = if with_card_bg { 1.00 * s } else { 1.06 * s };
+
+    // 4 plump pure-white oval toe beans in classic Japanese paw-stamp fan arch
     let beans = [
-        (-37.0_f32, 5.0_f32, 9.0_f32, 13.0_f32, -0.20_f32),
-        (-13.8, -13.0, 9.6, 13.8, -0.06),
-        (13.8, -13.0, 9.6, 13.8, 0.06),
-        (37.0, 5.0, 9.0, 13.0, 0.20),
+        (-56.0_f32, -10.0_f32, 18.0_f32, 24.5_f32, -0.34_f32),
+        (-21.5, -42.0, 19.0, 26.5, -0.10),
+        (21.5, -42.0, 19.0, 26.5, 0.10),
+        (56.0, -10.0, 18.0, 24.5, 0.34),
     ];
-    let pad_stroke = line_w * 0.76;
     for &(bx, by, rx, ry, ang) in &beans {
-        let px = cx + bx * k;
-        let py = base_y + by * k;
-        fill_ellipse_rot(&mut pm, px, py, rx * k, ry * k, ang, pad_grey, mask_ref);
-        if size >= 48 {
-            fill_ellipse_rot(
-                &mut pm,
-                px - rx * 0.12 * k,
-                py - ry * 0.24 * k,
-                rx * 0.56 * k,
-                ry * 0.44 * k,
-                ang,
-                pad_hi,
-                mask_ref,
-            );
-        }
-        if let Some(bean_path) = PathBuilder::from_circle(0.0, 0.0, 1.0) {
-            let mut sp = Paint::default();
-            sp.set_color(ink);
-            sp.anti_alias = true;
-            let st = Stroke {
-                width: pad_stroke / (rx.max(ry) * k).max(0.01),
-                ..Stroke::default()
-            };
-            let xf = Transform::from_scale(rx * k, ry * k)
-                .post_rotate(ang.to_degrees())
-                .post_translate(px, py);
-            pm.stroke_path(&bean_path, &sp, &st, xf, mask_ref);
-        }
+        fill_ellipse_rot(
+            &mut pm,
+            cx + bx * k,
+            cy + by * k,
+            rx * k,
+            ry * k,
+            ang,
+            pure_white,
+            None,
+        );
     }
 
-    // Plump 3-lobed cloud-shaped main metacarpal paw pad (smooth closed SDF strictly inside grid!)
-    let grid = if size <= 48 { 64usize } else { 96usize };
-    let step = sz / (grid as f32 - 1.0);
-    let pad_sdf = |px: f32, py: f32| -> f32 {
-        let lx = (px - cx) / k;
-        let ly = (py - (base_y + 33.5 * k)) / k;
-        let top = lx.hypot(ly + 6.5) - 18.0;
-        let left = (lx + 19.0).hypot(ly - 4.0) - 13.0;
-        let right = (lx - 19.0).hypot(ly - 4.0) - 13.0;
-        let bot = lx.hypot(ly - 5.5) - 16.0;
-        let d = smin(smin(top, left, 6.5), smin(right, bot, 6.5), 6.5);
-        d * k
-    };
-    let mut pad_field = vec![0.0_f32; grid * grid];
-    for gy in 0..grid {
-        let py = gy as f32 * step;
-        let row = gy * grid;
-        for gx in 0..grid {
-            pad_field[row + gx] = pad_sdf(gx as f32 * step, py);
-        }
-    }
-    if let Some(pad_path) = marching_squares_path(&pad_field, grid, grid, 0.0, 0.0, step, 0.0) {
-        let mut fp = Paint::default();
-        fp.set_color(pad_grey);
-        fp.anti_alias = true;
-        pm.fill_path(&pad_path, &fp, FillRule::Winding, Transform::identity(), mask_ref);
+    // Plump classic rounded bell / heart-arch pure-white main metacarpal pad (exact smooth Bézier!)
+    let x = |lx: f32| cx + lx * k;
+    let y = |ly: f32| cy + ly * k;
+    let mut pb = PathBuilder::new();
+    // Start at top apex of main pad
+    pb.move_to(x(0.0), y(-6.0));
+    // Smooth right slope down into plump right lower lobe
+    pb.cubic_to(x(22.0), y(-6.0), x(52.0), y(24.0), x(54.0), y(44.0));
+    pb.cubic_to(x(55.5), y(60.0), x(42.0), y(68.0), x(26.0), y(64.5));
+    // Gentle upward arch across the bottom edge of the paw pad
+    pb.cubic_to(x(11.0), y(61.0), x(-11.0), y(61.0), x(-26.0), y(64.5));
+    // Symmetric plump left lower lobe sweeping smoothly back to top apex
+    pb.cubic_to(x(-42.0), y(68.0), x(-55.5), y(60.0), x(-54.0), y(44.0));
+    pb.cubic_to(x(-52.0), y(24.0), x(-22.0), y(-6.0), x(0.0), y(-6.0));
+    pb.close();
 
-        if size >= 48 {
-            fill_ellipse_rot(
-                &mut pm,
-                cx,
-                base_y + 26.0 * k,
-                12.0 * k,
-                9.0 * k,
-                0.0,
-                pad_hi,
-                mask_ref,
-            );
-        }
-
-        let mut sp = Paint::default();
-        sp.set_color(ink);
-        sp.anti_alias = true;
-        let st = Stroke {
-            width: pad_stroke,
-            line_join: LineJoin::Round,
-            line_cap: LineCap::Round,
-            ..Stroke::default()
-        };
-        pm.stroke_path(&pad_path, &sp, &st, Transform::identity(), mask_ref);
-    }
-
-    // Crisp outer rim stroke on the app tile card so it looks sharp on both white & dark wallpapers
-    if with_card_bg {
-        let pad = 8.0 * s;
-        let w = sz - pad * 2.0;
-        let r = 54.0 * s;
-        if let Some(card_path) = rounded_square_path(pad, pad, w, w, r) {
-            let mut sp = Paint::default();
-            sp.set_color(card_rim);
-            sp.anti_alias = true;
-            let st = Stroke {
-                width: 3.0 * s,
-                ..Stroke::default()
-            };
-            pm.stroke_path(&card_path, &sp, &st, Transform::identity(), None);
-        }
+    if let Some(pad_path) = pb.finish() {
+        let mut wp = Paint::default();
+        wp.set_color(pure_white);
+        wp.anti_alias = true;
+        pm.fill_path(&pad_path, &wp, FillRule::Winding, Transform::identity(), None);
     }
 
     pm

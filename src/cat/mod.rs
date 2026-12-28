@@ -133,7 +133,6 @@ pub struct CatRigPose {
     /// 3D world-space rolling yarn ball: (world_pos, spin_angle, alpha, cat_yaw)
     pub fx_yarn: Option<(Vec3, f32, f32, f32)>,
     pub shadow_scale: f32,
-    pub body_stretch: f32,
     pub roll_blend: f32,
     pub sleep_blend: f32,
 }

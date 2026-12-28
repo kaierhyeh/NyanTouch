@@ -433,3 +433,79 @@ fn verify_solid_maine_coons_light_and_dark() {
     }
     sheet.save_png(out_dir().join("v30_solid_maine_coons_light_dark.png")).unwrap();
 }
+
+#[test]
+fn verify_gaze_stamp_and_dynamic_shadow() {
+    let start = Vec2::new(500.0, 500.0);
+
+    // 6-pose showcase of dynamic 3D ground shadow + downward cursor gaze!
+    let mut sheet = Pixmap::new(1200, 300).unwrap();
+    sheet.fill(Color::from_rgba8(242, 244, 248, 255));
+    let configs = [
+        (Coat::Black, "front_swat"),
+        (Coat::Black, "side_stand"),
+        (Coat::Orange, "sit_gaze"),
+        (Coat::Black, "side_run"),
+        (Coat::MaineCoon, "walk_34"),
+        (Coat::Calico, "sleep"),
+    ];
+    for (idx, &(coat, mode)) in configs.iter().enumerate() {
+        let mut c = CatController::new(start);
+        c.coat = coat;
+        c.scale = SCALE_LARGE;
+        match mode {
+            "front_swat" => {
+                c.reset_stance(PI * 0.5);
+                c.pos = start;
+                c.cursor = start.add(Vec2::new(0.0, 46.0));
+                c.on_click(PawSide::Left);
+                step(&mut c, 0.16);
+            }
+            "side_stand" => {
+                c.reset_stance(0.0);
+                c.pos = start;
+                c.cursor = start.add(Vec2::new(42.0, 0.0));
+                step(&mut c, 0.4);
+            }
+            "sit_gaze" => {
+                c.reset_stance(0.55);
+                c.pos = start;
+                c.cursor = start.add(Vec2::new(0.55_f32.cos() * 44.0, 0.55_f32.sin() * 44.0));
+                step(&mut c, 1.7);
+            }
+            "side_run" => {
+                c.reset_stance(PI);
+                for _ in 0..24 {
+                    c.on_mouse_move(c.cursor.add(Vec2::new(-12.0, 0.0)));
+                    step(&mut c, 0.016);
+                }
+            }
+            "walk_34" => {
+                c.reset_stance(2.35);
+                for _ in 0..14 {
+                    c.on_mouse_move(c.cursor.add(Vec2::new(-3.0, 3.0)));
+                    step(&mut c, 0.016);
+                }
+            }
+            "sleep" => {
+                c.reset_stance(0.55);
+                c.pos = start;
+                c.cursor = start.add(Vec2::new(0.55_f32.cos() * 44.0, 0.55_f32.sin() * 44.0));
+                step(&mut c, 5.2);
+            }
+            _ => {}
+        }
+        let mut tile = Pixmap::new(SIZE, SIZE).unwrap();
+        let pose = c.evaluate_pose();
+        render_cat(&mut tile, &pose, c.coat, c.scale, false);
+        sheet.draw_pixmap(
+            (idx as i32) * 195 - 55,
+            -25,
+            tile.as_ref(),
+            &tiny_skia::PixmapPaint::default(),
+            Transform::identity(),
+            None,
+        );
+    }
+    sheet.save_png(out_dir().join("v32_dynamic_shadow_and_gaze.png")).unwrap();
+}

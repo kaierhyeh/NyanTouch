@@ -965,18 +965,27 @@ impl CatController {
             dt,
         );
 
+        // Natural downward gaze toward the cursor resting on the desk floor (negative pitch = nod down!).
+        // Close cursor -> curious ~11-16 deg downward look; distant sprint -> look ahead; Meow -> look up at user!
+        let cursor_world_dist = (dist_to_cursor / (self.scale * 1.15)).max(16.0);
+        let cursor_look_down = -(15.5 / (cursor_world_dist + 24.0)).atan().clamp(0.09, 0.27);
         let target_head_pitch = match self.state {
             CatState::Meow { timer, duration, .. } => {
                 let u = (timer / duration).clamp(0.0, 1.0);
-                (u * PI).sin() * 0.28
+                (u * PI).sin() * 0.24
             }
             CatState::WakeStretch { timer, duration } => {
                 let u = (timer / duration).clamp(0.0, 1.0);
-                smoothstep(0.24, 0.50, u) * (1.0 - smoothstep(0.72, 0.94, u)) * 0.22
+                smoothstep(0.24, 0.50, u) * (1.0 - smoothstep(0.72, 0.94, u)) * 0.20
             }
-            CatState::Sit | CatState::Loading => 0.08,
-            CatState::LieDown | CatState::Sleep => -0.06 * self.sleep_blend,
-            _ => 0.0,
+            CatState::PawSwat { .. } => -0.25,
+            CatState::Run => cursor_look_down * 0.55,
+            CatState::Trot => cursor_look_down * 0.78,
+            CatState::Loading => -0.14,
+            CatState::Sit => cursor_look_down.min(-0.15),
+            CatState::LieDown | CatState::Sleep => -0.14 * self.sleep_blend - 0.12 * (1.0 - self.sleep_blend),
+            CatState::Purr { .. } | CatState::Dizzy { .. } => -0.06,
+            _ => cursor_look_down,
         };
         self.head_pitch = lerp(self.head_pitch, target_head_pitch, exp_alpha(10.0, dt));
 
