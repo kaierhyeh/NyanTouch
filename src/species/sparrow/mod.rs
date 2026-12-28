@@ -1,6 +1,7 @@
-//! Round Sparrow (肥球雀 / 麻糬雀) desktop companion species for **にゃんタッチ (NyanTouch)**.
+//! Round Sparrow (球雀 / 球球啾) desktop companion species for **にゃんタッチ (NyanTouch)**.
 //!
-//! Features an ultra-plump Eurasian tree sparrow puff-ball silhouette with:
+//! Features an ultra-plump "球球啾" mochi-orb silhouette with 8 Chinese songbird variants
+//! (`SparrowVariant`) and full interactive behaviors:
 //! - Both-feet rhythmic hopping (`SparrowState::Hop`) on slow/moderate movement
 //! - Rapid wing-flap low glide (`SparrowState::FlapGlide`) on fast cursor chasing
 //! - Head-tilt rapid ground pecking (`SparrowState::Peck`) on clicks (chains on rapid clicks)
@@ -15,7 +16,8 @@ mod render;
 mod tests;
 
 pub use controller::SparrowController;
-pub use render::{render_sparrow, render_sparrow_cursor_dot};
+#[allow(unused_imports)]
+pub use render::{render_sparrow, render_sparrow_cursor_dot, render_sparrow_cursor_dot_variant};
 
 use tiny_skia::Pixmap;
 
@@ -24,6 +26,40 @@ use super::{CompanionSpecies, PawSide, SoundCue, SpeciesKind};
 
 /// Default visual scale matching the Cat's desktop presence.
 pub const SCALE_DEFAULT: f32 = 1.28;
+
+/// All 8 cute round "球球啾" songbird variants from the reference sheet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum SparrowVariant {
+    /// 樹麻雀 — warm chestnut cap, dark eye mask, white cheek + cheek dot, sandy-beige belly.
+    #[default]
+    TreeSparrow,
+    /// 北長尾山雀 (雪之妖精) — pure snow-white puffball, ultra-minimal eyes, blush-dark wing.
+    LongTailedTit,
+    /// 紅頭長尾山雀 — rust-orange crown & broad chest band, black bandit mask, white chin.
+    BlackThroatedTit,
+    /// 灰藍山雀 — snow-white crown & belly, delicate sky-blue eye stripe & cobalt-white wing.
+    AzureTit,
+    /// 紅耳鵯 — tall pointed dark head crest, white cheek, crimson-red ear whisker, cream-peach belly.
+    RedWhiskeredBulbul,
+    /// 家燕 — glossy deep navy back & forked tail, rust forehead & throat, slate chest band, white belly.
+    BarnSwallow,
+    /// 大山雀 — glossy jet-black hood, crisp white cheeks, butter-yellow belly with vertical black necktie.
+    GreatTit,
+    /// 棕背伯勞 — cool silver-grey crown, black bandit mask, cinnamon flanks, tall upright black tail.
+    LongTailedShrike,
+}
+
+/// Ordered list of all 8 `SparrowVariant`s.
+pub const ALL_SPARROW_VARIANTS: [SparrowVariant; 8] = [
+    SparrowVariant::TreeSparrow,
+    SparrowVariant::LongTailedTit,
+    SparrowVariant::BlackThroatedTit,
+    SparrowVariant::AzureTit,
+    SparrowVariant::RedWhiskeredBulbul,
+    SparrowVariant::BarnSwallow,
+    SparrowVariant::GreatTit,
+    SparrowVariant::LongTailedShrike,
+];
 
 /// Sparrow eye expression modes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,6 +145,9 @@ pub struct FootPose {
 /// Complete 3D evaluated pose ready for 2.5D SDF die-cut sticker rendering.
 #[derive(Clone, Debug)]
 pub struct SparrowPose {
+    /// Active "球球啾" songbird variant.
+    pub variant: SparrowVariant,
+
     /// Main plump body center in world coordinates.
     pub body_center: Vec3,
     /// Rump/lower-belly metaball center & radius.
@@ -195,7 +234,7 @@ impl CompanionSpecies for SparrowController {
     }
 
     fn set_scale(&mut self, scale: f32) {
-        self.scale = scale.clamp(0.5, 2.2);
+        self.scale = scale.clamp(0.20, 15.0);
     }
 
     fn paused(&self) -> bool {
@@ -268,6 +307,6 @@ impl CompanionSpecies for SparrowController {
     }
 
     fn render_cursor_dot(&self, size: u32) -> Pixmap {
-        render_sparrow_cursor_dot(size)
+        render_sparrow_cursor_dot_variant(size, self.variant)
     }
 }

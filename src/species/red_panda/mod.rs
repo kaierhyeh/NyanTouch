@@ -120,7 +120,7 @@ impl CompanionSpecies for RedPandaController {
     }
 
     fn set_scale(&mut self, scale: f32) {
-        self.scale = scale;
+        self.scale = scale.clamp(0.20, 15.0);
     }
 
     fn paused(&self) -> bool {

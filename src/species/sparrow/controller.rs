@@ -4,7 +4,7 @@ use std::f32::consts::PI;
 use crate::math::{damp_angle, damp_spring, exp_alpha, lerp, smoothstep, wrap_angle, Vec2};
 use crate::species::{PawSide, SoundCue};
 
-use super::{SparrowState, SCALE_DEFAULT};
+use super::{SparrowState, SparrowVariant, SCALE_DEFAULT};
 
 struct CursorSample {
     pos: Vec2,
@@ -56,6 +56,7 @@ pub struct SparrowController {
     pub(super) peck_spark_seed: f32,
 
     // Common companion settings
+    pub variant: SparrowVariant,
     pub system_loading: bool,
     pub scale: f32,
     pub paused: bool,
@@ -98,6 +99,7 @@ impl SparrowController {
             last_peck_tilt: 1.0,
             peck_spark_timer: 0.0,
             peck_spark_seed: 0.0,
+            variant: SparrowVariant::default(),
             system_loading: false,
             scale: SCALE_DEFAULT,
             paused: false,
@@ -105,6 +107,10 @@ impl SparrowController {
             show_bones: false,
             pending_sound: None,
         }
+    }
+
+    pub fn set_variant(&mut self, variant: SparrowVariant) {
+        self.variant = variant;
     }
 
     pub fn is_sleeping(&self) -> bool {

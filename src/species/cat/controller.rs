@@ -22,6 +22,31 @@ pub(super) struct SkidMark {
 }
 
 #[derive(Clone, Copy, Debug)]
+pub(super) struct ScratchNode {
+    pub(super) world_pos: Vec2,
+    pub(super) perp: Vec2,
+    pub(super) age: f32,
+    pub(super) duration: f32,
+    pub(super) stroke_id: u32,
+    pub(super) node_id: u32,
+}
+
+/// Physical world-space cardboard paper shred sprayed out from the planted front claws during Cardboard drag.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct CardboardCrumb {
+    pub(super) world_pos: Vec2,
+    pub(super) vel: Vec2,
+    pub(super) z: f32,
+    pub(super) vz: f32,
+    pub(super) angle: f32,
+    pub(super) ang_vel: f32,
+    pub(super) size: f32,
+    pub(super) color_kind: u8,
+    pub(super) age: f32,
+    pub(super) duration: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
 pub(super) struct FootStep {
     pub(super) start_x: f32,
     pub(super) start_z: f32,
@@ -110,10 +135,14 @@ pub struct CatController {
     pub(super) yarn_alpha: f32,
     pub(super) yarn_angle: f32,
     pub(super) scratch_drag_blend: f32,
-    pub(super) scratch_rake_phase: f32,
-    last_scratch_pos: Vec2,
+    pub(crate) scratch_rake_phase: f32,
+    pub(crate) scratch_motion: f32,
+    scratch_stroke_id: u32,
+    scratch_next_node_id: u32,
+    scratch_drag_dir: Vec2,
     scratch_sound_cd: f32,
-    pub(super) scratches: Vec<SkidMark>,
+    pub(super) scratch_nodes: Vec<ScratchNode>,
+    pub(super) cardboard_crumbs: Vec<CardboardCrumb>,
 
     pub system_loading: bool,
 
@@ -198,9 +227,13 @@ impl CatController {
             yarn_angle: 0.0,
             scratch_drag_blend: 0.0,
             scratch_rake_phase: 0.0,
-            last_scratch_pos: start_pos,
+            scratch_motion: 0.0,
+            scratch_stroke_id: 0,
+            scratch_next_node_id: 0,
+            scratch_drag_dir: Vec2::new(-1.0, 0.0),
             scratch_sound_cd: 0.0,
-            scratches: Vec::with_capacity(16),
+            scratch_nodes: Vec::with_capacity(120),
+            cardboard_crumbs: Vec::with_capacity(48),
             system_loading: false,
             coat: Coat::Black,
             appearance: AppearanceConfig::default(),
@@ -259,7 +292,40 @@ impl CatController {
         if self.left_down {
             if !self.dragging_yarn && pos.sub(self.drag_start).len() > 18.0 {
                 self.dragging_yarn = true;
-                self.last_scratch_pos = self.pos;
+                self.scratch_stroke_id = self.scratch_stroke_id.wrapping_add(1);
+                let init_dir = pos.sub(self.drag_start).normalized();
+                if init_dir.len() > 0.1 {
+                    self.scratch_drag_dir = init_dir;
+                }
+                if self.drag_style == DragStyle::Cardboard {
+                    let perp = Vec2::new(-self.scratch_drag_dir.y, self.scratch_drag_dir.x);
+                    if self.scratch_nodes.len() >= 120 {
+                        self.scratch_nodes.remove(0);
+                    }
+                    let id0 = self.scratch_next_node_id;
+                    self.scratch_next_node_id = self.scratch_next_node_id.wrapping_add(1);
+                    self.scratch_nodes.push(ScratchNode {
+                        world_pos: self.drag_start,
+                        perp,
+                        age: 0.0,
+                        duration: 1.85,
+                        stroke_id: self.scratch_stroke_id,
+                        node_id: id0,
+                    });
+                    if self.scratch_nodes.len() >= 120 {
+                        self.scratch_nodes.remove(0);
+                    }
+                    let id1 = self.scratch_next_node_id;
+                    self.scratch_next_node_id = self.scratch_next_node_id.wrapping_add(1);
+                    self.scratch_nodes.push(ScratchNode {
+                        world_pos: pos,
+                        perp,
+                        age: 0.0,
+                        duration: 1.85,
+                        stroke_id: self.scratch_stroke_id,
+                        node_id: id1,
+                    });
+                }
                 self.idle_timer = 0.0;
                 if matches!(
                     self.state,
@@ -281,8 +347,97 @@ impl CatController {
                     delta.y.signum()
                 };
                 self.yarn_angle += dlen * 0.055 * if dir_sign == 0.0 { 1.0 } else { dir_sign };
+
+                // Cardboard mode: record the EXACT curved track of the cursor directly (4 px resolution!)
                 if self.drag_style == DragStyle::Cardboard {
-                    self.scratch_rake_phase += dlen * 0.14;
+                    let same_stroke_last = self
+                        .scratch_nodes
+                        .last()
+                        .filter(|n| n.stroke_id == self.scratch_stroke_id)
+                        .copied();
+                    match same_stroke_last {
+                        None => {
+                            let perp = Vec2::new(-self.scratch_drag_dir.y, self.scratch_drag_dir.x);
+                            let nid = self.scratch_next_node_id;
+                            self.scratch_next_node_id = self.scratch_next_node_id.wrapping_add(1);
+                            self.scratch_nodes.push(ScratchNode {
+                                world_pos: pos,
+                                perp,
+                                age: 0.0,
+                                duration: 1.85,
+                                stroke_id: self.scratch_stroke_id,
+                                node_id: nid,
+                            });
+                        }
+                        Some(prev) => {
+                            let step_vec = pos.sub(prev.world_pos);
+                            let step_len = step_vec.len();
+                            if step_len >= 4.0 {
+                                let dir = step_vec.scale(1.0 / step_len);
+                                self.scratch_drag_dir = self
+                                    .scratch_drag_dir
+                                    .lerp(dir, 0.42)
+                                    .normalized();
+                                let mut perp = Vec2::new(-dir.y, dir.x);
+                                if perp.x * prev.perp.x + perp.y * prev.perp.y < 0.0 {
+                                    perp = Vec2::new(-perp.x, -perp.y);
+                                }
+                                let smooth_perp = prev.perp.lerp(perp, 0.70).normalized();
+                                if self.scratch_nodes.len() >= 120 {
+                                    self.scratch_nodes.remove(0);
+                                }
+                                let nid = self.scratch_next_node_id;
+                                self.scratch_next_node_id = self.scratch_next_node_id.wrapping_add(1);
+                                self.scratch_nodes.push(ScratchNode {
+                                    world_pos: pos,
+                                    perp: smooth_perp,
+                                    age: 0.0,
+                                    duration: 1.85,
+                                    stroke_id: self.scratch_stroke_id,
+                                    node_id: nid,
+                                });
+                                // Spray cute physical cardboard paper shreds out from the planted front claws!
+                                // Spawned in true world space -> pops up in an arc, bounces once, and stays nailed on the floor!
+                                let spawn_count = if step_len > 14.0 { 2 } else { 1 };
+                                for k in 0..spawn_count {
+                                    let seed = nid.wrapping_mul(2654435761).wrapping_add(k * 97531);
+                                    let r0 = ((seed >> 4) & 0xFF) as f32 / 255.0;
+                                    let r1 = ((seed >> 12) & 0xFF) as f32 / 255.0;
+                                    let r2 = ((seed >> 20) & 0xFF) as f32 / 255.0;
+                                    let paw_side = if ((nid + k) & 1) == 0 { 1.0_f32 } else { -1.0_f32 };
+                                    let lat_off = paw_side * (5.2 + r0 * 4.0) * self.scale;
+                                    let spawn_pt = Vec2::new(
+                                        pos.x + smooth_perp.x * lat_off,
+                                        pos.y + smooth_perp.y * lat_off,
+                                    );
+                                    // Spray outward sideways & slightly backward away from the pulling claws
+                                    let out_lat = paw_side * (26.0 + r1 * 56.0) * self.scale;
+                                    let back_kick = -(18.0 + r2 * 48.0) * self.scale;
+                                    let vx = smooth_perp.x * out_lat + dir.x * back_kick;
+                                    let vy = smooth_perp.y * out_lat + dir.y * back_kick;
+                                    if self.cardboard_crumbs.len() >= 48 {
+                                        self.cardboard_crumbs.remove(0);
+                                    }
+                                    self.cardboard_crumbs.push(CardboardCrumb {
+                                        world_pos: spawn_pt,
+                                        vel: Vec2::new(vx, vy),
+                                        z: 2.0 * self.scale,
+                                        vz: (72.0 + r0 * 64.0) * self.scale,
+                                        angle: r2 * 6.28,
+                                        ang_vel: paw_side * (8.0 + r1 * 10.0),
+                                        size: 1.55 + r1 * 1.15,
+                                        color_kind: ((seed >> 2) % 3) as u8,
+                                        age: 0.0,
+                                        duration: 0.72 + r2 * 0.36,
+                                    });
+                                }
+                                if self.scratch_sound_cd <= 0.0 {
+                                    self.pending_sound = Some(SoundCue::PawTap);
+                                    self.scratch_sound_cd = 0.26;
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -466,10 +621,35 @@ impl CatController {
         }
         self.skids.retain(|s| s.age < s.duration);
 
-        for sc in &mut self.scratches {
-            sc.age += dt;
+        for node in &mut self.scratch_nodes {
+            node.age += dt;
         }
-        self.scratches.retain(|s| s.age < s.duration);
+        self.scratch_nodes.retain(|n| n.age < n.duration);
+
+        // Physics simulation for sprayed cardboard paper shreds (parabolic pop -> tiny bounce -> world-locked settle!)
+        let grav = 380.0 * self.scale.max(0.5);
+        for c in &mut self.cardboard_crumbs {
+            c.age += dt;
+            if c.z > 0.0 || c.vz > 0.0 {
+                c.world_pos = c.world_pos.add(c.vel.scale(dt));
+                c.vz -= grav * dt;
+                c.z += c.vz * dt;
+                c.angle += c.ang_vel * dt;
+                if c.z <= 0.0 {
+                    c.z = 0.0;
+                    if c.vz < -38.0 * self.scale.max(0.5) {
+                        c.vz = -c.vz * 0.28;
+                        c.vel = c.vel.scale(0.45);
+                        c.ang_vel *= 0.40;
+                    } else {
+                        c.vz = 0.0;
+                        c.vel = Vec2::default();
+                        c.ang_vel = 0.0;
+                    }
+                }
+            }
+        }
+        self.cardboard_crumbs.retain(|c| c.age < c.duration);
 
         if let Some(last) = self.cursor_hist.back() {
             if self.time - last.time > 0.06 {
@@ -540,26 +720,30 @@ impl CatController {
         let target_scratch_blend = if want_cardboard { 1.0 } else { 0.0 };
         self.scratch_drag_blend = lerp(self.scratch_drag_blend, target_scratch_blend, exp_alpha(12.0, dt));
         if want_cardboard {
-            self.scratch_rake_phase += dt * 11.5;
-            let moved_since = self.pos.sub(self.last_scratch_pos);
-            let moved_dist = moved_since.len();
-            if moved_dist >= 24.0 * self.scale {
-                let dir = moved_since.scale(1.0 / moved_dist);
-                if self.scratches.len() >= 14 {
-                    self.scratches.remove(0);
-                }
-                self.scratches.push(SkidMark {
-                    world_pos: self.pos.add(dir.scale(10.0 * self.scale)),
-                    dir,
-                    age: 0.0,
-                    duration: 1.45,
-                });
-                self.last_scratch_pos = self.pos;
-                if self.scratch_sound_cd <= 0.0 {
-                    self.pending_sound = Some(SoundCue::PawTap);
-                    self.scratch_sound_cd = 0.28;
-                }
-            }
+            // Speed-matched cardboard raking: driven directly by live mouse drag speed so pausing
+            // the mouse pauses paw scratching immediately and cleanly!
+            let cur_spd = self.cursor_vel.len();
+            let body_spd = self.vel.len();
+            let mouse_moving = cur_spd > 14.0;
+            let effective_spd = if mouse_moving {
+                cur_spd.max(body_spd * 0.8)
+            } else {
+                0.0
+            };
+            let rake_rate = (effective_spd * 0.048).clamp(0.0, 28.0);
+            self.scratch_rake_phase += dt * rake_rate;
+            let target_motion = if mouse_moving {
+                (effective_spd / 55.0).clamp(0.28, 1.0)
+            } else {
+                0.0
+            };
+            self.scratch_motion = lerp(
+                self.scratch_motion,
+                target_motion,
+                exp_alpha(if mouse_moving { 14.0 } else { 22.0 }, dt),
+            );
+        } else {
+            self.scratch_motion = lerp(self.scratch_motion, 0.0, exp_alpha(16.0, dt));
         }
 
         match &mut self.state {
@@ -792,6 +976,19 @@ impl CatController {
                 let desired_yaw = to_lead.y.atan2(to_lead.x);
                 damp_angle(&mut self.yaw, &mut self.yaw_vel, desired_yaw, 5.5, dt);
                 turned_yaw = true;
+            } else if want_cardboard {
+                // Hip-Led Cardboard Drag: raised hindquarters lead along `drag_dir`, facing opposite toward the
+                // fresh scratch track so the outstretched flat front paws stay planted right at the cursor!
+                self.turning_in_place = false;
+                let drag_dir = self.scratch_drag_dir;
+                let target_pos = self.cursor.add(drag_dir.scale(30.0 * self.scale));
+                let desired_vel = target_pos.sub(self.pos).scale(16.0);
+                self.vel = self.vel.lerp(desired_vel, exp_alpha(20.0, dt));
+                self.pos = self.pos.add(self.vel.scale(dt));
+
+                let desired_yaw = (-drag_dir.y).atan2(-drag_dir.x);
+                damp_angle(&mut self.yaw, &mut self.yaw_vel, desired_yaw, 14.0, dt);
+                turned_yaw = true;
             } else if dist > reach * 0.92 {
                 self.turning_in_place = false;
                 let dir = to_lead.normalized();
@@ -833,8 +1030,14 @@ impl CatController {
                 self.vel = self.vel.lerp(desired_vel, blend);
                 self.pos = self.pos.add(self.vel.scale(dt));
 
-                let desired_yaw = to_lead.y.atan2(to_lead.x);
-                damp_angle(&mut self.yaw, &mut self.yaw_vel, desired_yaw, 18.0, dt);
+                let desired_yaw = if want_cardboard {
+                    // Cardboard mode: cat faces OPPOSITE to drag motion (looking at the cardboard scratches)
+                    // while backing up toward the cursor!
+                    (-to_lead.y).atan2(-to_lead.x)
+                } else {
+                    to_lead.y.atan2(to_lead.x)
+                };
+                damp_angle(&mut self.yaw, &mut self.yaw_vel, desired_yaw, 16.0, dt);
                 turned_yaw = true;
             } else if dist < reach * 0.48 && self.cursor_vel.len() > 75.0 && !self.dragging_yarn {
                 self.turning_in_place = false;
@@ -852,7 +1055,10 @@ impl CatController {
                 if dist_to_cursor > 8.0 {
                     let desired_yaw = to_cursor.y.atan2(to_cursor.x);
                     let angle_err = wrap_angle(desired_yaw - self.yaw).abs();
-                    if self.dragging_yarn || matches!(self.state, CatState::PawSwat { .. }) {
+                    if want_cardboard {
+                        // Hold backwards-facing orientation steadily when pausing mid-scratch!
+                        self.turning_in_place = false;
+                    } else if self.dragging_yarn || matches!(self.state, CatState::PawSwat { .. }) {
                         self.turning_in_place = false;
                         damp_angle(&mut self.yaw, &mut self.yaw_vel, desired_yaw, 15.0, dt);
                         turned_yaw = true;
@@ -959,18 +1165,22 @@ impl CatController {
             }
         }
 
-        // Advance gait phase for Walk, Trot, Run, and tight-circle Purr/Dizzy
+        // Advance gait phase for Walk, Trot, Run (in REVERSE when backing up during Cardboard drag!), and Purr/Dizzy
+        let gait_dir = if want_cardboard { -1.0_f32 } else { 1.0_f32 };
         let mut purr_walk = 0.0_f32;
         let mut dizzy_run = 0.0_f32;
         match self.state {
             CatState::Walk => {
-                self.gait_phase = (self.gait_phase + dt * (speed / 52.0).clamp(1.2, 3.0)) % 1.0;
+                self.gait_phase =
+                    (self.gait_phase + gait_dir * dt * (speed / 52.0).clamp(1.2, 3.0)).rem_euclid(1.0);
             }
             CatState::Trot => {
-                self.gait_phase = (self.gait_phase + dt * (speed / 72.0).clamp(2.3, 4.4)) % 1.0;
+                self.gait_phase =
+                    (self.gait_phase + gait_dir * dt * (speed / 72.0).clamp(2.3, 4.4)).rem_euclid(1.0);
             }
             CatState::Run => {
-                self.gait_phase = (self.gait_phase + dt * (speed / 108.0).clamp(3.2, 5.4)) % 1.0;
+                self.gait_phase =
+                    (self.gait_phase + gait_dir * dt * (speed / 108.0).clamp(3.2, 5.4)).rem_euclid(1.0);
             }
             CatState::Purr {
                 timer, duration, ..
@@ -1229,7 +1439,10 @@ impl CatController {
         let target_turn_bend = (self.yaw_vel * 1.15).clamp(-6.5, 6.5);
         self.turn_bend = lerp(self.turn_bend, target_turn_bend, exp_alpha(11.0, dt));
 
-        let target_head_rel = if matches!(self.state, CatState::Meow { .. }) {
+        let target_head_rel = if want_cardboard {
+            // Focus straight ahead on the cardboard scratches being raked!
+            0.0
+        } else if matches!(self.state, CatState::Meow { .. }) {
             let viewer_angle = PI * 0.5;
             wrap_angle(viewer_angle - self.yaw).clamp(-0.75, 0.75)
         } else if matches!(self.state, CatState::Sleep | CatState::LieDown) {
@@ -1254,37 +1467,41 @@ impl CatController {
         // Close cursor -> curious ~11-16 deg downward look; distant sprint -> look ahead; Meow -> look up at user!
         let cursor_world_dist = (dist_to_cursor / (self.scale * 1.15)).max(16.0);
         let cursor_look_down = -(15.5 / (cursor_world_dist + 24.0)).atan().clamp(0.09, 0.27);
-        let target_head_pitch = match self.state {
-            CatState::Meow { timer, duration, .. } => {
-                let u = (timer / duration).clamp(0.0, 1.0);
-                (u * PI).sin() * 0.24
-            }
-            CatState::WakeStretch { timer, duration } => {
-                let u = (timer / duration).clamp(0.0, 1.0);
-                smoothstep(0.24, 0.50, u) * (1.0 - smoothstep(0.72, 0.94, u)) * 0.20
-            }
-            CatState::PawSwat { .. } => -0.25,
-            CatState::JumpPrep { .. } => 0.26,
-            CatState::LeapPounce {
-                timer,
-                crouch_dur,
-                air_dur,
-                ..
-            } => {
-                if timer < crouch_dur {
-                    0.22
-                } else {
-                    let air_u = ((timer - crouch_dur) / air_dur.max(0.01)).clamp(0.0, 1.0);
-                    lerp(0.30, -0.20, smoothstep(0.35, 0.90, air_u))
+        let target_head_pitch = if want_cardboard {
+            -0.25
+        } else {
+            match self.state {
+                CatState::Meow { timer, duration, .. } => {
+                    let u = (timer / duration).clamp(0.0, 1.0);
+                    (u * PI).sin() * 0.24
                 }
+                CatState::WakeStretch { timer, duration } => {
+                    let u = (timer / duration).clamp(0.0, 1.0);
+                    smoothstep(0.24, 0.50, u) * (1.0 - smoothstep(0.72, 0.94, u)) * 0.20
+                }
+                CatState::PawSwat { .. } => -0.25,
+                CatState::JumpPrep { .. } => 0.26,
+                CatState::LeapPounce {
+                    timer,
+                    crouch_dur,
+                    air_dur,
+                    ..
+                } => {
+                    if timer < crouch_dur {
+                        0.22
+                    } else {
+                        let air_u = ((timer - crouch_dur) / air_dur.max(0.01)).clamp(0.0, 1.0);
+                        lerp(0.30, -0.20, smoothstep(0.35, 0.90, air_u))
+                    }
+                }
+                CatState::Run => cursor_look_down * 0.55,
+                CatState::Trot => cursor_look_down * 0.78,
+                CatState::Loading => -0.14,
+                CatState::Sit => cursor_look_down.min(-0.15),
+                CatState::LieDown | CatState::Sleep => -0.14 * self.sleep_blend - 0.12 * (1.0 - self.sleep_blend),
+                CatState::Purr { .. } | CatState::Dizzy { .. } => -0.06,
+                _ => cursor_look_down,
             }
-            CatState::Run => cursor_look_down * 0.55,
-            CatState::Trot => cursor_look_down * 0.78,
-            CatState::Loading => -0.14,
-            CatState::Sit => cursor_look_down.min(-0.15),
-            CatState::LieDown | CatState::Sleep => -0.14 * self.sleep_blend - 0.12 * (1.0 - self.sleep_blend),
-            CatState::Purr { .. } | CatState::Dizzy { .. } => -0.06,
-            _ => cursor_look_down,
         };
         self.head_pitch = lerp(self.head_pitch, target_head_pitch, exp_alpha(10.0, dt));
 

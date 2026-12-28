@@ -3,7 +3,7 @@ name = "nyantouch"
 version = "0.3.0"
 edition = "2021"
 license = "Apache-2.0"
-description = "にゃんタッチ (NyanTouch) — Original procedural 2.5D sticker desktop cat companion for Windows written in pure Rust."
+description = "にゃんタッチ (NyanTouch) — Original procedural 2.5D sticker desktop companion for Windows & macOS written in pure Rust."
 
 [[bin]]
 name = "NyanTouch"
@@ -11,9 +11,11 @@ path = "src/main.rs"
 
 [dependencies]
 tiny-skia = "0.11"
+
+[target.'cfg(windows)'.dependencies]
 windows-core = "0.58"
 
-[dependencies.windows]
+[target.'cfg(windows)'.dependencies.windows]
 version = "0.58"
 features = [
     "implement",

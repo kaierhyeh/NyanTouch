@@ -4,18 +4,25 @@ use tiny_skia::{
     Color, FillRule, LineCap, LineJoin, Mask, Paint, Path, PathBuilder, Pixmap, Stroke, Transform,
 };
 
-use crate::math::{lerp, project, Projected, Vec2, Vec3, ELEVATION_RAD};
+use crate::math::{lerp, project, smoothstep, Projected, Vec2, Vec3, ELEVATION_RAD};
 use crate::render::sdf::{
     fill_circle, fill_ellipse_rot, marching_squares_path, smin, stroke_ellipse_rot,
     stroke_line_masked, stroke_quad_masked, EllipsePrim, TaperCapsule,
 };
 use crate::render::shadow::{draw_dynamic_planar_shadow, project_to_floor};
 
-use super::{FootPose, SparrowEyeMode, SparrowPose, WingPose};
+use super::{FootPose, SparrowEyeMode, SparrowPose, SparrowVariant, WingPose};
+
+const OUTLINE_INK_RGB: [f32; 3] = [30.0, 28.0, 26.0]; // #1E1C1A bold comic ink
 
 #[inline]
 fn c8(r: u8, g: u8, b: u8, a: u8) -> Color {
     Color::from_rgba8(r, g, b, a)
+}
+
+#[inline]
+fn outline_ink() -> Color {
+    c8(30, 28, 26, 255)
 }
 
 #[inline]
@@ -30,16 +37,26 @@ fn rgba_clamped(r: f32, g: f32, b: f32, a: f32) -> Color {
 }
 
 #[inline]
+fn mix_rgb(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    let t = t.clamp(0.0, 1.0);
+    [
+        a[0] + (b[0] - a[0]) * t,
+        a[1] + (b[1] - a[1]) * t,
+        a[2] + (b[2] - a[2]) * t,
+    ]
+}
+
+#[inline]
 fn view_dir() -> Vec3 {
     Vec3::new(0.0, ELEVATION_RAD.sin(), ELEVATION_RAD.cos())
 }
 
 #[inline]
-fn body_dir_to_world(pose: &SparrowPose, local_dir: Vec3) -> Vec3 {
-    local_dir
-        .rotate_z(pose.body_pitch)
-        .rotate_x(pose.body_roll)
-        .rotate_y(pose.body_yaw)
+fn world_dir_to_body(pose: &SparrowPose, world_dir: Vec3) -> Vec3 {
+    world_dir
+        .rotate_y(-pose.body_yaw)
+        .rotate_x(-pose.body_roll)
+        .rotate_z(-pose.body_pitch)
 }
 
 #[inline]
@@ -86,7 +103,7 @@ fn draw_sparrow_shadow(pixmap: &mut Pixmap, pose: &SparrowPose, origin: Vec2, s:
     });
 
     let (hx, hz, hh) = project_to_floor(pose.head_pos);
-    let hr = pose.head_rx * 0.80 / (1.0 + hh * 0.016);
+    let hr = pose.head_rx * 0.78 / (1.0 + hh * 0.016);
     caps.push(TaperCapsule {
         ax: hx,
         ay: hz,
@@ -96,21 +113,22 @@ fn draw_sparrow_shadow(pixmap: &mut Pixmap, pose: &SparrowPose, origin: Vec2, s:
         rb: hr,
     });
 
-    // Tail shadow (when not completely tucked into a rolling ball)
+    // Tail shadow (when not tucked into a rolling ball)
     if pose.roll_blend < 0.65 {
         let (tbx, tbz, tbh) = project_to_floor(pose.tail_base);
-        let (ttx, ttz, tth) = project_to_floor(pose.tail_tips[1]);
+        let tail_ref = pose.tail_tips[0].lerp(pose.tail_tips[2], 0.5);
+        let (ttx, ttz, tth) = project_to_floor(tail_ref);
         caps.push(TaperCapsule {
             ax: tbx,
             ay: tbz,
-            ra: 5.5 / (1.0 + tbh * 0.022),
+            ra: 5.0 / (1.0 + tbh * 0.022),
             bx: ttx,
             by: ttz,
-            rb: 3.4 / (1.0 + tth * 0.024),
+            rb: 3.0 / (1.0 + tth * 0.024),
         });
     }
 
-    // Spread wing shadows during rapid low-altitude glide (gently widens the soft hovering oval)
+    // Spread wing shadows during rapid low-altitude glide
     for w in &pose.wings {
         if w.spread > 0.25 {
             let mid_tip = w.shoulder.lerp(w.tip, 0.38);
@@ -138,7 +156,8 @@ fn draw_sparrow_shadow(pixmap: &mut Pixmap, pose: &SparrowPose, origin: Vec2, s:
     draw_dynamic_planar_shadow(pixmap, &caps, &contacts, origin, s, pose.shadow_fade);
 }
 
-/// Renders the Round Sparrow onto a transparent 320x320 `Pixmap` in NyanTouch's 2.5D die-cut sticker style.
+/// Renders the Round Sparrow ("球球啾") onto a transparent 320x320 `Pixmap` in crisp
+/// bold-outline flat-vector style with NyanTouch's white die-cut sticker border.
 pub fn render_sparrow(pixmap: &mut Pixmap, pose: &SparrowPose, scale: f32, show_bones: bool) {
     pixmap.fill(Color::TRANSPARENT);
 
@@ -149,8 +168,7 @@ pub fn render_sparrow(pixmap: &mut Pixmap, pose: &SparrowPose, scale: f32, show_
     let proj = |p: Vec3| project(p, origin, s);
 
     let sticker_white = c8(248, 248, 245, 255);
-    let outline_ink = c8(54, 34, 24, 255);
-    let belly_cream = c8(245, 239, 228, 255);
+    let ink_col = outline_ink();
 
     // 1. Dynamic 3D planar ground shadow
     draw_sparrow_shadow(pixmap, pose, origin, s);
@@ -169,7 +187,7 @@ pub fn render_sparrow(pixmap: &mut Pixmap, pose: &SparrowPose, scale: f32, show_
         proj(pose.tail_tips[2]),
     ];
 
-    // Effective screen-space body radii (preserving squash/stretch volume cleanly)
+    // Effective screen-space body ellipses creating the signature bottom-heavy "球球啾" mochi droplet!
     let sxz = 0.5 * (pose.squash.x + pose.squash.z);
     let rump_ell = EllipsePrim {
         cx: rump_p.x,
@@ -186,67 +204,144 @@ pub fn render_sparrow(pixmap: &mut Pixmap, pose: &SparrowPose, scale: f32, show_
     let head_ell = EllipsePrim {
         cx: head_p.x,
         cy: head_p.y,
-        rx: pose.head_rx * (0.65 + 0.35 * sxz) * s,
-        ry: pose.head_ry * (0.65 + 0.35 * pose.squash.y) * s,
+        rx: pose.head_rx * (0.70 + 0.30 * sxz) * s,
+        ry: pose.head_ry * (0.70 + 0.30 * pose.squash.y) * s,
     };
 
-    // Tail SDF capsules
+    // Wide squishy lower-belly pillow orb blended smoothly into the torso so EVERY angle has the
+    // iconic plump bottom-heavy mochi curve with zero lumps!
+    let belly_low_p = proj(body_pt_to_world(
+        pose,
+        Vec3::new(0.0, lerp(-8.8, -5.8, pose.puff_blend), 0.0),
+    ));
+    let lower_belly_ell = EllipsePrim {
+        cx: belly_low_p.x,
+        cy: belly_low_p.y,
+        rx: lerp(27.0, 30.2, pose.puff_blend) * sxz * s,
+        ry: lerp(20.6, 22.8, pose.puff_blend) * pose.squash.y * s,
+    };
+
+    // Signature tall sharp pointed head crest (`冠羽`) ONLY on RedWhiskeredBulbul!
+    let crest_scale = if pose.variant == SparrowVariant::RedWhiskeredBulbul {
+        (1.0 - pose.roll_blend * 0.86).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let head_up = head_dir_to_world(pose, Vec3::new(0.0, 1.0, 0.0)).normalized();
+    let head_fwd = head_dir_to_world(pose, Vec3::new(1.0, 0.0, 0.0)).normalized();
+    let crest_root_a = pose.head_pos.add(Vec3::new(
+        head_up.x * pose.head_ry * 0.68 + head_fwd.x * 5.2,
+        head_up.y * pose.head_ry * 0.68 + head_fwd.y * 5.2,
+        head_up.z * pose.head_rx * 0.68 + head_fwd.z * 5.2,
+    ));
+    let crest_root_b = pose.head_pos.add(Vec3::new(
+        head_up.x * pose.head_ry * 0.72 - head_fwd.x * 8.0,
+        head_up.y * pose.head_ry * 0.72 - head_fwd.y * 8.0,
+        head_up.z * pose.head_rx * 0.72 - head_fwd.z * 8.0,
+    ));
+    let crest_mid = crest_root_a
+        .add(head_up.scale(13.2 * crest_scale))
+        .add(head_fwd.scale(3.6 * crest_scale));
+    let crest_tip = crest_root_a
+        .add(head_up.scale(26.2 * crest_scale))
+        .add(head_fwd.scale(6.8 * crest_scale));
+    let cra_p = proj(crest_root_a);
+    let crb_p = proj(crest_root_b);
+    let cm_p = proj(crest_mid);
+    let ct_p = proj(crest_tip);
+    let crest_caps = [
+        TaperCapsule {
+            ax: cra_p.x,
+            ay: cra_p.y,
+            ra: 8.6 * crest_scale * s,
+            bx: cm_p.x,
+            by: cm_p.y,
+            rb: 4.2 * crest_scale * s,
+        },
+        TaperCapsule {
+            ax: crb_p.x,
+            ay: crb_p.y,
+            ra: 8.4 * crest_scale * s,
+            bx: cm_p.x,
+            by: cm_p.y,
+            rb: 4.1 * crest_scale * s,
+        },
+        TaperCapsule {
+            ax: cm_p.x,
+            ay: cm_p.y,
+            ra: 4.0 * crest_scale * s,
+            bx: ct_p.x,
+            by: ct_p.y,
+            rb: 0.95 * crest_scale * s,
+        },
+    ];
+
+    // Tail SDF capsules (matching each variant's exact tail silhouette for the white die-cut sticker halo)
+    let tail_r_tip = match pose.variant {
+        SparrowVariant::BarnSwallow => 2.1 * s,
+        SparrowVariant::LongTailedShrike => 3.0 * s,
+        _ => 2.8 * s,
+    };
     let tail_caps = [
         TaperCapsule {
             ax: tail_base_p.x,
             ay: tail_base_p.y,
-            ra: 7.2 * s,
+            ra: 6.4 * s,
             bx: tail_mid_p.x,
             by: tail_mid_p.y,
-            rb: 5.8 * s,
+            rb: 5.0 * s,
         },
         TaperCapsule {
             ax: tail_mid_p.x,
             ay: tail_mid_p.y,
-            ra: 5.4 * s,
+            ra: 4.5 * s,
             bx: tail_tip_p[0].x,
             by: tail_tip_p[0].y,
-            rb: 2.7 * s,
+            rb: tail_r_tip,
         },
         TaperCapsule {
             ax: tail_mid_p.x,
             ay: tail_mid_p.y,
-            ra: 5.8 * s,
-            bx: tail_tip_p[1].x,
-            by: tail_tip_p[1].y,
-            rb: 3.1 * s,
-        },
-        TaperCapsule {
-            ax: tail_mid_p.x,
-            ay: tail_mid_p.y,
-            ra: 5.4 * s,
+            ra: 4.5 * s,
             bx: tail_tip_p[2].x,
             by: tail_tip_p[2].y,
-            rb: 2.7 * s,
+            rb: tail_r_tip,
+        },
+        TaperCapsule {
+            ax: tail_mid_p.x,
+            ay: tail_mid_p.y,
+            ra: 4.2 * s,
+            bx: tail_tip_p[1].x,
+            by: tail_tip_p[1].y,
+            rb: tail_r_tip * 0.95,
         },
     ];
 
-    // Compute tight bounding box for SDF marching squares (body + head + perky tail)
+    // Compute tight bounding box for SDF marching squares
     let mut min_x = rump_ell
         .cx
         .min(chest_ell.cx)
         .min(head_ell.cx)
-        - pose.chest_r * 1.4 * s;
+        .min(lower_belly_ell.cx)
+        - pose.chest_r * 1.48 * s;
     let mut max_x = rump_ell
         .cx
         .max(chest_ell.cx)
         .max(head_ell.cx)
-        + pose.chest_r * 1.4 * s;
+        .max(lower_belly_ell.cx)
+        + pose.chest_r * 1.48 * s;
     let mut min_y = rump_ell
         .cy
         .min(chest_ell.cy)
         .min(head_ell.cy)
-        - pose.chest_r * 1.4 * s;
+        .min(lower_belly_ell.cy)
+        - pose.chest_r * 1.48 * s;
     let mut max_y = rump_ell
         .cy
         .max(chest_ell.cy)
         .max(head_ell.cy)
-        + pose.chest_r * 1.4 * s;
+        .max(lower_belly_ell.cy)
+        + pose.chest_r * 1.48 * s;
 
     for c in &tail_caps {
         min_x = min_x.min(c.ax - c.ra).min(c.bx - c.rb);
@@ -254,121 +349,33 @@ pub fn render_sparrow(pixmap: &mut Pixmap, pose: &SparrowPose, scale: f32, show_
         min_y = min_y.min(c.ay - c.ra).min(c.by - c.rb);
         max_y = max_y.max(c.ay + c.ra).max(c.by + c.rb);
     }
+    if crest_scale > 0.05 {
+        for c in &crest_caps {
+            min_x = min_x.min(c.ax - c.ra).min(c.bx - c.rb);
+            max_x = max_x.max(c.ax + c.ra).max(c.bx + c.rb);
+            min_y = min_y.min(c.ay - c.ra).min(c.by - c.rb);
+            max_y = max_y.max(c.ay + c.ra).max(c.by + c.rb);
+        }
+    }
 
-    let border = 2.35 * s;
-    let pad = border + 10.0 * s;
+    // Thick comic outline (`2.5 * s`) + crisp NyanTouch white die-cut sticker border outside it!
+    let body_ink_w = 2.50 * s;
+    let sticker_border = body_ink_w * 0.5 + 2.40 * s; // ~3.65 * s outside iso=0
+    let pad = sticker_border + 10.0 * s;
     let bx0 = (min_x - pad).max(0.0).floor();
     let by0 = (min_y - pad).max(0.0).floor();
     let bx1 = (max_x + pad).min(w).ceil();
     let by1 = (max_y + pad).min(h).ceil();
 
     let step = 2.0_f32;
-    let k_torso = 12.5 * s;
-    let k_head = lerp(11.8, 15.0, pose.puff_blend) * s;
-    let k_tail = 3.2 * s;
-    let k_fluff = 5.2 * s;
-
-    // Fluffy crown ahoge tuft (2 cute soft rounded downy feathers leaning playfully back on top!)
-    let head_up = head_dir_to_world(pose, Vec3::new(0.0, 1.0, 0.0)).normalized();
-    let head_back = head_dir_to_world(pose, Vec3::new(-1.0, 0.0, 0.0)).normalized();
-    let head_side = head_dir_to_world(pose, Vec3::new(0.0, 0.0, 1.0)).normalized();
-    let tuft_scale = (1.0 - pose.roll_blend * 0.92).clamp(0.0, 1.0);
-    let tuft_root = pose.head_pos.add(Vec3::new(
-        head_up.x * pose.head_ry * 0.90 + head_back.x * 1.4,
-        head_up.y * pose.head_ry * 0.90 + head_back.y * 1.4,
-        head_up.z * pose.head_rx * 0.90 + head_back.z * 1.4,
-    ));
-    let tuft_tip_a = tuft_root
-        .add(head_up.scale(4.6 * tuft_scale))
-        .add(head_back.scale(4.4 * tuft_scale))
-        .add(head_side.scale(2.2 * tuft_scale));
-    let tuft_tip_b = tuft_root
-        .add(head_up.scale(3.4 * tuft_scale))
-        .add(head_back.scale(6.8 * tuft_scale))
-        .add(head_side.scale(-1.8 * tuft_scale));
-    let tr_p = proj(tuft_root);
-    let ta_p = proj(tuft_tip_a);
-    let tb_p = proj(tuft_tip_b);
-    let tuft_caps = [
-        TaperCapsule {
-            ax: tr_p.x,
-            ay: tr_p.y,
-            ra: 3.4 * tuft_scale * s,
-            bx: ta_p.x,
-            by: ta_p.y,
-            rb: 1.75 * tuft_scale * s,
-        },
-        TaperCapsule {
-            ax: tr_p.x,
-            ay: tr_p.y,
-            ra: 2.9 * tuft_scale * s,
-            bx: tb_p.x,
-            by: tb_p.y,
-            rb: 1.50 * tuft_scale * s,
-        },
-    ];
-
-    // Plush side cheek & lower-belly fluff puffs (velvety smooth rounded orbs blended with large smin!)
-    let mut fluff_puffs: [EllipsePrim; 4] = [EllipsePrim {
-        cx: 0.0,
-        cy: 0.0,
-        rx: 1.0,
-        ry: 1.0,
-    }; 4];
-    let cheek_puff_r = lerp(12.2, 14.5, pose.puff_blend) * s;
-    let chest_puff_r = lerp(15.4, 17.6, pose.puff_blend) * s;
-    for (idx, side) in [-1.0_f32, 1.0].iter().enumerate() {
-        let wp = body_pt_to_world(pose, Vec3::new(3.2, 2.2, side * 15.8));
-        let p = proj(wp);
-        fluff_puffs[idx] = EllipsePrim {
-            cx: p.x,
-            cy: p.y,
-            rx: cheek_puff_r,
-            ry: cheek_puff_r * 0.92,
-        };
-    }
-    let breast_p = proj(body_pt_to_world(pose, Vec3::new(10.8, -5.0, 0.0)));
-    fluff_puffs[2] = EllipsePrim {
-        cx: breast_p.x,
-        cy: breast_p.y,
-        rx: chest_puff_r,
-        ry: chest_puff_r * 0.90,
-    };
-    let lower_rump_p = proj(body_pt_to_world(pose, Vec3::new(-9.0, -6.5, 0.0)));
-    fluff_puffs[3] = EllipsePrim {
-        cx: lower_rump_p.x,
-        cy: lower_rump_p.y,
-        rx: chest_puff_r * 0.94,
-        ry: chest_puff_r * 0.88,
-    };
-
-    // Expand SDF bounds slightly to encompass crown fluff tuft & cheek puffs cleanly
-    let mut bx0 = bx0;
-    let mut by0 = by0;
-    let mut bx1 = bx1;
-    let mut by1 = by1;
-    for c in &tuft_caps {
-        bx0 = bx0.min((c.ax - c.ra - pad).max(0.0).floor());
-        by0 = by0.min((c.ay - c.ra - pad).max(0.0).floor());
-        bx1 = bx1.max((c.ax + c.ra + pad).min(w).ceil());
-        by1 = by1.max((c.ay + c.ra + pad).min(h).ceil());
-        bx0 = bx0.min((c.bx - c.rb - pad).max(0.0).floor());
-        by0 = by0.min((c.by - c.rb - pad).max(0.0).floor());
-        bx1 = bx1.max((c.bx + c.rb + pad).min(w).ceil());
-        by1 = by1.max((c.by + c.rb + pad).min(h).ceil());
-    }
-    for fp in &fluff_puffs {
-        bx0 = bx0.min((fp.cx - fp.rx - pad).max(0.0).floor());
-        by0 = by0.min((fp.cy - fp.ry - pad).max(0.0).floor());
-        bx1 = bx1.max((fp.cx + fp.rx + pad).min(w).ceil());
-        by1 = by1.max((fp.cy + fp.ry + pad).min(h).ceil());
-    }
     let gw = (((bx1 - bx0) / step).ceil() as usize + 2).max(4);
     let gh = (((by1 - by0) / step).ceil() as usize + 2).max(4);
 
-    // Very gentle cloud-soft pillowy puff contour (zero polygonal edges, extra plush & round!)
-    let fluff_amp = lerp(0.42, 0.68, pose.puff_blend) * s * (1.0 - pose.roll_blend * 0.85);
-    let fluff_phase = pose.body_yaw * 1.5 + pose.body_pitch * 2.0;
+    let k_torso = 14.0 * s;
+    let k_belly = 9.5 * s;
+    let k_head = lerp(13.5, 16.0, pose.puff_blend) * s;
+    let k_crest = 2.6 * s;
+    let k_tail = 2.8 * s;
 
     let mut field = vec![1000.0_f32; gw * gh];
     let mut body_only_field = vec![1000.0_f32; gw * gh];
@@ -378,23 +385,16 @@ pub fn render_sparrow(pixmap: &mut Pixmap, pose: &SparrowPose, scale: f32, show_
         for gx in 0..gw {
             let px = bx0 + gx as f32 * step;
             let d_torso = smin(rump_ell.dist(px, py), chest_ell.dist(px, py), k_torso);
-            let mut d_body = smin(d_torso, head_ell.dist(px, py), k_head);
+            let d_plump = smin(d_torso, lower_belly_ell.dist(px, py), k_belly);
+            let mut d_body = smin(d_plump, head_ell.dist(px, py), k_head);
 
-            // Blend fluffy cheek & breast puffs smoothly into the round orb
-            for fp in &fluff_puffs {
-                d_body = smin(d_body, fp.dist(px, py), k_fluff);
-            }
-
-            // Ultra-soft cloud-like downy contour modulation (smooth sine, never polygonal!)
-            let ang = (py - center_p.y).atan2(px - center_p.x);
-            let lower_bias = (0.50 + 0.50 * ang.sin()).clamp(0.25, 1.0);
-            let scallop = 0.5 + 0.5 * (ang * 7.0 + fluff_phase).cos();
-            d_body -= fluff_amp * lower_bias * scallop;
-
-            // Blend tiny soft crown head-tuft feathers onto top of chestnut cap
-            if tuft_scale > 0.08 {
-                let d_tuft = tuft_caps[0].dist(px, py).min(tuft_caps[1].dist(px, py));
-                d_body = smin(d_body, d_tuft, 2.2 * s);
+            // Smoothly blend RedWhiskeredBulbul's iconic tall pointed crest (`冠羽`)!
+            if crest_scale > 0.05 {
+                let d_crest = crest_caps[0]
+                    .dist(px, py)
+                    .min(crest_caps[1].dist(px, py))
+                    .min(crest_caps[2].dist(px, py));
+                d_body = smin(d_body, d_crest, k_crest);
             }
 
             let mut d_tail = 1000.0_f32;
@@ -408,7 +408,7 @@ pub fn render_sparrow(pixmap: &mut Pixmap, pose: &SparrowPose, scale: f32, show_
         }
     }
 
-    // Pass 1: White die-cut sticker border around legs/toes, beak, exact spread wings, and body+tail SDF
+    // Pass 1: White die-cut sticker border around tiny feet, beak, exact spread wings, and body+tail SDF
     for foot in &pose.feet {
         draw_foot(pixmap, foot, origin, s, true);
     }
@@ -420,7 +420,7 @@ pub fn render_sparrow(pixmap: &mut Pixmap, pose: &SparrowPose, scale: f32, show_
                 sp.set_color(sticker_white);
                 sp.anti_alias = true;
                 let st = Stroke {
-                    width: border * 2.15,
+                    width: sticker_border * 2.0,
                     line_cap: LineCap::Round,
                     line_join: LineJoin::Round,
                     ..Stroke::default()
@@ -430,15 +430,15 @@ pub fn render_sparrow(pixmap: &mut Pixmap, pose: &SparrowPose, scale: f32, show_
             }
         }
     }
-    if let Some(sticker_path) = marching_squares_path(&field, gw, gh, bx0, by0, step, border) {
+    if let Some(sticker_path) = marching_squares_path(&field, gw, gh, bx0, by0, step, sticker_border) {
         let mut paint = Paint::default();
         paint.set_color(sticker_white);
         paint.anti_alias = true;
         pixmap.fill_path(&sticker_path, &paint, FillRule::Winding, Transform::identity(), None);
     }
 
-    // Sort legs back-to-front and draw dainty orange-ochre stick legs BEFORE the fluffy belly fill
-    // so the round fluffy belly naturally overlaps the top of the thighs!
+    // Draw ultra-tiny cute black 3-toe stick feet BEFORE the body orb so the plump bottom
+    // outline sits cleanly right over the top of the short legs!
     let mut foot_order = [0usize, 1usize];
     if proj(pose.feet[0].foot).depth > proj(pose.feet[1].foot).depth {
         foot_order.swap(0, 1);
@@ -447,58 +447,53 @@ pub fn render_sparrow(pixmap: &mut Pixmap, pose: &SparrowPose, scale: f32, show_
         draw_foot(pixmap, &pose.feet[idx], origin, s, false);
     }
 
-    // Determine beak front/back sorting
-    let beak_facing = head_dir_to_world(pose, Vec3::new(1.0, -0.08, 0.0)).dot(view_dir());
-    let beak_in_front = beak_facing > -0.10;
-    if !beak_in_front && beak_facing > -0.58 {
-        // Partially peeking beak in 3/4 back views drawn behind the head!
+    // Determine beak front/back sorting (hidden when completely on back of head)
+    let beak_facing = head_dir_to_world(pose, Vec3::new(1.0, 0.02, 0.0)).dot(view_dir());
+    let beak_in_front = beak_facing > -0.12;
+    if !beak_in_front && beak_facing > -0.52 {
         draw_beak(pixmap, pose, origin, s);
     }
 
     // Determine far vs near wings by projected depth relative to torso center
     let w0_depth = proj(pose.wings[0].elbow).depth;
     let w1_depth = proj(pose.wings[1].elbow).depth;
-    let wing_is_near = [w0_depth >= center_p.depth - 2.0, w1_depth >= center_p.depth - 2.0];
+    let wing_is_near = [
+        w0_depth >= center_p.depth - 1.5,
+        w1_depth >= center_p.depth - 1.5,
+    ];
 
-    // Draw FAR wing(s) behind the main puff-ball body
+    // Draw FAR wing(s) behind the main orb
     for i in 0..2 {
         if !wing_is_near[i] {
-            draw_wing(pixmap, &pose.wings[i], origin, s, false);
+            draw_wing(pixmap, &pose.wings[i], pose.variant, origin, s, false);
         }
     }
 
-    // Draw tail feathers behind body if tail is behind torso (front / 3/4 front / side views)
-    let tail_in_front = tail_tip_p[1].depth > center_p.depth + 1.5;
+    // Draw perky upturned tail behind body on front / 3/4 front / side views
+    let tail_center_depth = 0.5 * (tail_tip_p[0].depth + tail_tip_p[2].depth);
+    let tail_in_front = tail_center_depth > center_p.depth + 2.0;
     if !tail_in_front {
-        draw_tail_feathers(pixmap, tail_base_p, tail_mid_p, &tail_tip_p, s);
+        draw_tail_feathers(pixmap, pose.variant, tail_base_p, tail_mid_p, &tail_tip_p, s);
     }
 
-    // Pass 2: 100% solid opaque puff-ball body fill + clip mask
+    // Pass 2: Build anti-aliased `body_mask` and shade the 3D flat-vector plumage cleanly per variant!
     let body_path = marching_squares_path(&body_only_field, gw, gh, bx0, by0, step, 0.0);
     let mut body_mask = Mask::new(pixmap.width(), pixmap.height());
     if let Some(ref bp) = body_path {
-        let mut paint = Paint::default();
-        paint.set_color(belly_cream);
-        paint.anti_alias = true;
-        pixmap.fill_path(bp, &paint, FillRule::Winding, Transform::identity(), None);
-
         if let Some(ref mut mask) = body_mask {
             mask.fill_path(bp, FillRule::Winding, true, Transform::identity());
+            paint_sparrow_surface_3d(pixmap, pose, origin, s, mask, bx0, by0, bx1, by1);
         }
     }
     let mask_ref = body_mask.as_ref();
 
-    // Pass 3: 3D depth-sorted Eurasian tree sparrow plumage markings (clipped cleanly to body_mask!)
-    draw_sparrow_plumage(pixmap, pose, origin, s, mask_ref);
-
-    // Pass 3b: Crisp dark outer ink contour AFTER clipped markings so it pops sharply on both
-    // pure white AND dark charcoal desktops!
+    // Pass 3: Bold, crisp, uniform thick dark-charcoal comic outline around the entire mochi orb!
     if let Some(ref bp) = body_path {
         let mut ink = Paint::default();
-        ink.set_color(outline_ink);
+        ink.set_color(ink_col);
         ink.anti_alias = true;
         let st = Stroke {
-            width: 1.60 * s,
+            width: body_ink_w,
             line_cap: LineCap::Round,
             line_join: LineJoin::Round,
             ..Stroke::default()
@@ -508,10 +503,10 @@ pub fn render_sparrow(pixmap: &mut Pixmap, pose: &SparrowPose, scale: f32, show_
 
     // Draw perky tail in front of rump on 3/4 back & rear views!
     if tail_in_front {
-        draw_tail_feathers(pixmap, tail_base_p, tail_mid_p, &tail_tip_p, s);
+        draw_tail_feathers(pixmap, pose.variant, tail_base_p, tail_mid_p, &tail_tip_p, s);
     }
 
-    // Draw NEAR wing(s) cleanly over the body with darker wing bars & crisp dark ink contour!
+    // Draw NEAR wing(s) snugly over the upper-rear flank (or wide & flapping during FlapGlide!)
     let mut near_indices: Vec<usize> = (0..2).filter(|&i| wing_is_near[i]).collect();
     near_indices.sort_by(|&a, &b| {
         proj(pose.wings[a].elbow)
@@ -520,10 +515,10 @@ pub fn render_sparrow(pixmap: &mut Pixmap, pose: &SparrowPose, scale: f32, show_
             .unwrap_or(std::cmp::Ordering::Equal)
     });
     for i in near_indices {
-        draw_wing(pixmap, &pose.wings[i], origin, s, true);
+        draw_wing(pixmap, &pose.wings[i], pose.variant, origin, s, true);
     }
 
-    // Pass 4: Face — iconic dark cheek spots, chin bib, shiny dark bead eyes (strictly front-culled!), & golden beak
+    // Pass 4: Signature "球球啾" cozy almond eyes (strictly front-culled!) & downward dark triangular beak
     draw_sparrow_face(pixmap, pose, origin, s, mask_ref);
     if beak_in_front {
         draw_beak(pixmap, pose, origin, s);
@@ -538,273 +533,475 @@ pub fn render_sparrow(pixmap: &mut Pixmap, pose: &SparrowPose, scale: f32, show_
     }
 }
 
-/// Paints 3D depth-sorted Eurasian tree sparrow plumage lobes (cream belly, warm taupe streaked back,
-/// fluffy white cheeks, and chestnut-brown crown cap) clipped strictly inside `body_mask`.
-fn draw_sparrow_plumage(
+/// Evaluates razor-sharp, anti-aliased 3D flat-vector plumage color-blocking for all 8 "球球啾"
+/// variants directly on the smooth orb surface inside `body_mask`.
+#[allow(clippy::too_many_arguments)]
+fn paint_sparrow_surface_3d(
     pixmap: &mut Pixmap,
     pose: &SparrowPose,
     origin: Vec2,
     s: f32,
-    mask: Option<&Mask>,
+    mask: &Mask,
+    bx0: f32,
+    by0: f32,
+    bx1: f32,
+    by1: f32,
 ) {
-    let proj = |p: Vec3| project(p, origin, s);
-    let puff = pose.puff_blend;
+    let pw = pixmap.width() as usize;
+    let ph = pixmap.height() as usize;
+    let x0 = (bx0.floor() as isize).clamp(0, pw as isize) as usize;
+    let y0 = (by0.floor() as isize).clamp(0, ph as isize) as usize;
+    let x1 = (bx1.ceil() as isize).clamp(0, pw as isize) as usize;
+    let y1 = (by1.ceil() as isize).clamp(0, ph as isize) as usize;
 
-    let belly_cream = c8(245, 239, 228, 255);
-    let belly_shade = c8(231, 219, 200, 255);
-    let cheek_white = c8(251, 248, 242, 255);
-    let back_taupe = c8(154, 109, 74, 255);
-    let back_deep = c8(130, 88, 56, 255);
-    let crown_chestnut = c8(125, 75, 48, 255);
-    let crown_hi = c8(150, 96, 62, 255);
+    // World-space center of the mochi orb for smooth 3D ray-ellipsoid mapping
+    let orb_c = body_pt_to_world(pose, Vec3::new(0.0, -0.5, 0.0));
+    let orb_p = project(orb_c, origin, s);
 
-    struct Lobe {
-        depth: f32,
-        x: f32,
-        y: f32,
-        rx: f32,
-        ry: f32,
-        angle: f32,
-        color: Color,
-    }
+    // Effective ellipsoid radii matching the plump bottom-heavy orb in body-local space
+    let rx_b = (pose.chest_r * 1.14) * pose.squash.x;
+    let ry_b = (pose.chest_r * 1.07) * pose.squash.y;
+    let rz_b = (pose.chest_r * 1.14) * pose.squash.z;
+    let inv_rx_b = 1.0 / rx_b.max(1.0);
+    let inv_ry_b = 1.0 / ry_b.max(1.0);
+    let inv_rz_b = 1.0 / rz_b.max(1.0);
 
-    let mut lobes: Vec<Lobe> = Vec::with_capacity(20);
-    let push_body_lobe = |list: &mut Vec<Lobe>, local: Vec3, rx: f32, ry: f32, col: Color| {
-        let wp = body_pt_to_world(pose, local);
-        let p = proj(wp);
-        list.push(Lobe {
-            depth: p.depth,
-            x: p.x,
-            y: p.y,
-            rx: rx * s,
-            ry: ry * s,
-            angle: 0.0,
-            color: col,
-        });
-    };
+    // Orthonormal camera basis vectors mapped into body-local space
+    let sin_e = ELEVATION_RAD.sin();
+    let cos_e = ELEVATION_RAD.cos();
+    let br = world_dir_to_body(pose, Vec3::new(1.0, 0.0, 0.0));
+    let bu = world_dir_to_body(pose, Vec3::new(0.0, cos_e, -sin_e));
+    let bf = world_dir_to_body(pose, Vec3::new(0.0, sin_e, cos_e));
 
-    let head_pt_world = |local_dir: Vec3, dist_scale: f32| -> Vec3 {
-        let wd = head_dir_to_world(pose, local_dir).normalized();
-        pose.head_pos.add(Vec3::new(
-            wd.x * pose.head_rx * dist_scale,
-            wd.y * pose.head_ry * dist_scale,
-            wd.z * pose.head_rx * dist_scale,
-        ))
-    };
+    // Scaled ray direction in unit-sphere space
+    let sd = Vec3::new(bf.x * inv_rx_b, bf.y * inv_ry_b, bf.z * inv_rz_b);
+    let a = sd.dot(sd);
+    let inv_a = 1.0 / a.max(1e-6);
 
-    let push_head_lobe = |list: &mut Vec<Lobe>, local_dir: Vec3, dist: f32, rx: f32, ry: f32, col: Color| {
-        let wp = head_pt_world(local_dir, dist);
-        let p = proj(wp);
-        list.push(Lobe {
-            depth: p.depth,
-            x: p.x,
-            y: p.y,
-            rx: rx * s,
-            ry: ry * s,
-            angle: 0.0,
-            color: col,
-        });
-    };
+    // Head offset in body-local space (so head markings track exact 3D eye & beak coordinates!)
+    let head_off_b = world_dir_to_body(pose, pose.head_pos.sub(orb_c));
+    let inv_hrx = 1.0 / pose.head_rx.max(1.0);
+    let inv_hry = 1.0 / pose.head_ry.max(1.0);
+    let hy = -pose.head_yaw_rel;
+    let hr = -pose.head_roll_rel;
+    let hp_ang = -pose.head_pitch_rel;
+    let inv_s = 1.0 / s.max(1e-4);
 
-    let puff_k = lerp(1.15, 1.32, puff);
+    let mask_data = mask.data();
+    let pixels = pixmap.data_mut();
+    let variant = pose.variant;
 
-    // 1. Soft cream underside shadow + ultra-plump cream-buff belly & puffed chest lobes
-    push_body_lobe(&mut lobes, Vec3::new(0.5, -16.5, 0.0), 23.0 * puff_k, 13.0 * puff_k, belly_shade);
-    push_body_lobe(&mut lobes, Vec3::new(7.5, -5.2, 0.0), 22.0 * puff_k, 19.5 * puff_k, belly_cream);
-    push_body_lobe(&mut lobes, Vec3::new(12.2, 2.2, 0.0), 17.5 * puff_k, 15.5 * puff_k, belly_cream);
-    for side in [-1.0_f32, 1.0] {
-        push_body_lobe(
-            &mut lobes,
-            Vec3::new(2.2, -6.5, side * 11.8),
-            16.8 * puff_k,
-            14.8 * puff_k,
-            belly_cream,
-        );
-    }
+    for py in y0..y1 {
+        let v = -((py as f32 + 0.5) - orb_p.y) * inv_s;
+        let row_idx = py * pw;
+        let ro_y_x = bu.x * v;
+        let ro_y_y = bu.y * v;
+        let ro_y_z = bu.z * v;
 
-    // 2. Warm taupe-brown back mantle & shoulder saddle lobes
-    push_body_lobe(&mut lobes, Vec3::new(-7.2, 7.2, 0.0), 20.5 * puff_k, 16.5 * puff_k, back_taupe);
-    push_body_lobe(&mut lobes, Vec3::new(-12.8, 0.8, 0.0), 19.8 * puff_k, 16.5 * puff_k, back_taupe);
-    push_body_lobe(&mut lobes, Vec3::new(-15.0, -4.8, 0.0), 16.2 * puff_k, 13.5 * puff_k, back_deep);
-    for side in [-1.0_f32, 1.0] {
-        push_body_lobe(
-            &mut lobes,
-            Vec3::new(-3.2, 4.8, side * 12.2),
-            14.5 * puff_k,
-            12.8 * puff_k,
-            back_taupe,
-        );
-    }
+        for px in x0..x1 {
+            let idx = row_idx + px;
+            let ma = mask_data[idx];
+            if ma == 0 {
+                continue;
+            }
 
-    // 3. Fluffy bright cream-white cheeks & cloud-like downy Eurasian tree sparrow collar puffs
-    for side in [-1.0_f32, 1.0] {
-        push_head_lobe(
-            &mut lobes,
-            Vec3::new(0.42, -0.22, side * 0.86),
-            0.58,
-            12.6 * puff_k,
-            10.8 * puff_k,
-            cheek_white,
-        );
-        push_head_lobe(
-            &mut lobes,
-            Vec3::new(-0.18, -0.40, side * 0.88),
-            0.66,
-            9.2 * puff_k,
-            7.4 * puff_k,
-            cheek_white,
-        );
-        // Fluffy scalloped cheek-edge puff tuft bridging the white cheek into the warm flank
-        push_body_lobe(
-            &mut lobes,
-            Vec3::new(5.5, 3.0, side * 14.5),
-            9.0 * puff_k,
-            8.0 * puff_k,
-            cheek_white,
-        );
-    }
-    push_head_lobe(
-        &mut lobes,
-        Vec3::new(0.75, -0.52, 0.0),
-        0.56,
-        12.0 * puff_k,
-        9.4 * puff_k,
-        cheek_white,
-    );
-
-    // 4. Warm chestnut-brown crown / cap & nape hood (including crown head-tuft tint!)
-    push_head_lobe(
-        &mut lobes,
-        Vec3::new(0.32, 0.90, 0.0),
-        0.64,
-        15.8 * puff_k,
-        11.2 * puff_k,
-        crown_chestnut,
-    );
-    push_head_lobe(
-        &mut lobes,
-        Vec3::new(-0.18, 0.88, 0.0),
-        0.60,
-        18.2 * puff_k,
-        13.2 * puff_k,
-        crown_chestnut,
-    );
-    push_head_lobe(
-        &mut lobes,
-        Vec3::new(-0.84, 0.32, 0.0),
-        0.58,
-        15.8 * puff_k,
-        13.0 * puff_k,
-        crown_chestnut,
-    );
-    push_head_lobe(
-        &mut lobes,
-        Vec3::new(-0.12, 1.0, 0.0),
-        0.92,
-        10.5 * puff_k,
-        7.5 * puff_k,
-        crown_chestnut,
-    );
-    // Depth-sort all plumage lobes back-to-front!
-    lobes.sort_by(|a, b| {
-        a.depth
-            .partial_cmp(&b.depth)
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-
-    for l in &lobes {
-        fill_ellipse_rot(pixmap, l.x, l.y, l.rx, l.ry, l.angle, l.color, mask);
-    }
-
-    // Subtle warm crown sheen on top of chestnut cap when crown faces camera
-    let crown_top_n = head_dir_to_world(pose, Vec3::new(0.05, 1.0, 0.0)).normalized();
-    if crown_top_n.dot(view_dir()) > 0.05 {
-        let hi_p = proj(head_pt_world(Vec3::new(0.08, 0.96, 0.0), 0.72));
-        fill_ellipse_rot(
-            pixmap,
-            hi_p.x,
-            hi_p.y,
-            9.2 * s * puff_k,
-            4.8 * s * puff_k,
-            0.0,
-            crown_hi,
-            mask,
-        );
-    }
-
-    // 5. Darker chocolate-brown back mantle streaks (strictly visibility-culled on visible dorsal surface!)
-    let vd = view_dir();
-    let streak_col = c8(82, 53, 35, 255);
-    let streak_rows: [(f32, f32, f32); 5] = [
-        (-10.5, 11.2, 6.6),
-        (-5.2, 13.0, 9.2),
-        (0.0, 13.8, 10.0),
-        (5.2, 13.0, 9.2),
-        (10.5, 11.2, 6.6),
-    ];
-    for &(z_off, y_a, y_b) in &streak_rows {
-        let mid_n = body_dir_to_world(pose, Vec3::new(-0.75, 0.58, z_off * 0.045)).normalized();
-        if mid_n.dot(vd) > 0.08 {
-            let a = proj(body_pt_to_world(pose, Vec3::new(-3.8, y_a, z_off)));
-            let mid = proj(body_pt_to_world(pose, Vec3::new(-11.5, 0.5 * (y_a + y_b) - 1.5, z_off * 0.92)));
-            let b = proj(body_pt_to_world(pose, Vec3::new(-18.5, y_b - 6.0, z_off * 0.78)));
-            stroke_quad_masked(
-                pixmap,
-                (a.x, a.y),
-                (mid.x, mid.y),
-                (b.x, b.y),
-                2.05 * s,
-                streak_col,
-                mask,
+            let u = ((px as f32 + 0.5) - orb_p.x) * inv_s;
+            let ro = Vec3::new(
+                br.x * u + ro_y_x,
+                br.y * u + ro_y_y,
+                br.z * u + ro_y_z,
             );
+            let so = Vec3::new(ro.x * inv_rx_b, ro.y * inv_ry_b, ro.z * inv_rz_b);
+            let b = so.dot(sd);
+            let c = so.dot(so) - 1.0;
+            let disc = b * b - a * c;
+            let t = if disc >= 0.0 {
+                (-b + disc.sqrt()) * inv_a
+            } else {
+                -b * inv_a
+            };
+
+            let bp = Vec3::new(ro.x + bf.x * t, ro.y + bf.y * t, ro.z + bf.z * t);
+            let b_dir = Vec3::new(bp.x * inv_rx_b, bp.y * inv_ry_b, bp.z * inv_rz_b).normalized();
+
+            let hp = bp
+                .sub(head_off_b)
+                .rotate_y(hy)
+                .rotate_x(hr)
+                .rotate_z(hp_ang);
+            let h_dir = Vec3::new(hp.x * inv_hrx, hp.y * inv_hry, hp.z * inv_hrx).normalized();
+
+            let rgb = eval_variant_color(variant, b_dir, h_dir);
+
+            let p4 = idx * 4;
+            if ma == 255 {
+                pixels[p4] = rgb[0].round().clamp(0.0, 255.0) as u8;
+                pixels[p4 + 1] = rgb[1].round().clamp(0.0, 255.0) as u8;
+                pixels[p4 + 2] = rgb[2].round().clamp(0.0, 255.0) as u8;
+                pixels[p4 + 3] = 255;
+            } else {
+                let alpha = ma as f32 / 255.0;
+                let inv_alpha = 1.0 - alpha;
+                pixels[p4] = (rgb[0] * alpha + pixels[p4] as f32 * inv_alpha)
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+                pixels[p4 + 1] = (rgb[1] * alpha + pixels[p4 + 1] as f32 * inv_alpha)
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+                pixels[p4 + 2] = (rgb[2] * alpha + pixels[p4 + 2] as f32 * inv_alpha)
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+                pixels[p4 + 3] = (255.0 * alpha + pixels[p4 + 3] as f32 * inv_alpha)
+                    .round()
+                    .clamp(0.0, 255.0) as u8;
+            }
         }
     }
+}
 
-    // 6. Soft downy chest & belly fluff wisps (subtle plush feather arcs on the round cream belly!)
-    let fluff_wisp_col = c8(196, 174, 150, 145);
-    let chest_wisps: [(Vec3, Vec3, f32); 5] = [
-        (Vec3::new(18.5, -5.0, 0.0), Vec3::new(1.0, -0.15, 0.0), 4.2),
-        (Vec3::new(16.2, -10.5, -6.8), Vec3::new(0.86, -0.30, -0.40), 3.8),
-        (Vec3::new(16.2, -10.5, 6.8), Vec3::new(0.86, -0.30, 0.40), 3.8),
-        (Vec3::new(11.5, -14.8, 0.0), Vec3::new(0.70, -0.58, 0.0), 4.4),
-        (Vec3::new(5.5, -13.0, 13.0), Vec3::new(0.32, -0.35, 0.88), 3.6),
-    ];
-    for &(local_p, local_n, span) in &chest_wisps {
-        let wn = body_dir_to_world(pose, local_n).normalized();
-        let facing = wn.dot(vd);
-        if facing > 0.25 {
-            let p = proj(body_pt_to_world(pose, local_p));
-            let w_span = span * s * facing.clamp(0.45, 1.0);
-            let dip = 2.0 * s;
-            // Cute soft twin-scallop downy feather wisp (`u` / `w` fluff mark)
-            stroke_quad_masked(
-                pixmap,
-                (p.x - w_span, p.y - 0.5 * s),
-                (p.x, p.y + dip),
-                (p.x + w_span, p.y - 0.5 * s),
-                1.25 * s,
-                fluff_wisp_col,
-                mask,
-            );
+/// Clean flat-vector color-blocking shader for all 8 "球球啾之中國的雀類" variants!
+/// `b_dir`: normalized 3D body-local surface point (`+X` forward, `+Y` up, `±Z` sides).
+/// `h_dir`: normalized 3D head-local surface point (locked directly to eyes at `h_az = ±0.50, h_el = +0.16`
+/// and beak at `h_az = 0.0, h_el = +0.02`).
+#[inline]
+fn eval_variant_color(variant: SparrowVariant, b_dir: Vec3, h_dir: Vec3) -> [f32; 3] {
+    let aa = 0.026_f32;
+    let h_az = h_dir.z.atan2(h_dir.x).abs(); // 0 = front beak, PI/2 = side, PI = back
+    let h_el = h_dir.y.clamp(-1.0, 1.0).asin(); // -PI/2..+PI/2
+    let b_az = b_dir.z.atan2(b_dir.x).abs();
+
+    match variant {
+        // 1. 樹麻雀 (Tree Sparrow — center of reference sheet)
+        SparrowVariant::TreeSparrow => {
+            let belly = [237.0, 215.0, 190.0]; // #EDD7BE warm sandy-beige
+            let belly_shade = [226.0, 200.0, 172.0];
+            let back_brown = [139.0, 86.0, 56.0]; // #8B5638 warm chestnut-brown
+            let crown_brown = [139.0, 86.0, 56.0];
+            let cheek_white = [250.0, 247.0, 243.0];
+            let mask_dark = [40.0, 36.0, 34.0]; // #282422 charcoal eye mask
+            let cheek_dot = [52.0, 41.0, 36.0];
+
+            // Huge clean warm sandy-beige round belly with subtle bottom curve shading
+            let mut col = mix_rgb(belly, belly_shade, smoothstep(-0.58, -0.86, b_dir.y));
+
+            // Warm chestnut back mantle wrapping cleanly along the rear/upper sides
+            let back_line = -0.10 + 0.20 * (b_az / PI).powi(2);
+            let is_back = smoothstep(1.38, 1.72, b_az) * smoothstep(back_line - 0.10, back_line + 0.10, b_dir.y);
+            col = mix_rgb(col, back_brown, is_back);
+
+            // Crisp rounded pure-white cheek patch nestled under the eye & framing the face
+            let cheek_bot = -0.32 + 0.14 * (h_az / 1.45).powi(2);
+            let is_cheek = smoothstep(1.50, 1.26, h_az)
+                * smoothstep(cheek_bot - aa, cheek_bot + aa, h_el)
+                * smoothstep(0.28 + aa, 0.28 - aa, h_el);
+            col = mix_rgb(col, cheek_white, is_cheek);
+
+            // Iconic cute compact dark-brown cheek dot nestled inside each white cheek!
+            let d_spot = (((h_az - 0.84) / 0.16).powi(2) + ((h_el + 0.08) / 0.095).powi(2)).sqrt();
+            let is_spot = 1.0 - smoothstep(0.84, 1.08, d_spot);
+            col = mix_rgb(col, cheek_dot, is_spot * is_cheek);
+
+            // Delicate tiny dark chin shadow right beneath the beak
+            let d_chin = ((h_az / 0.15).powi(2) + ((h_el + 0.11) / 0.09).powi(2)).sqrt();
+            let is_chin = 1.0 - smoothstep(0.80, 1.08, d_chin);
+            col = mix_rgb(col, mask_dark, is_chin);
+
+            // Sleek dark charcoal eye mask connecting across eyes & bridge of beak
+            let mask_top = 0.28 - 0.03 * (h_az / 1.2).powi(2);
+            let mask_bot = 0.06 + 0.03 * ((h_az - 0.50) / 0.6).powi(2);
+            let is_mask = smoothstep(1.16, 0.94, h_az)
+                * smoothstep(mask_bot - aa, mask_bot + aa, h_el)
+                * smoothstep(mask_top + aa, mask_top - aa, h_el);
+            col = mix_rgb(col, mask_dark, is_mask);
+
+            // Warm chestnut-brown cap covering crown & curving smoothly over nape
+            let cap_line = 0.27 - 0.22 * smoothstep(1.10, 2.25, h_az);
+            let is_cap = smoothstep(cap_line - aa, cap_line + aa, h_el);
+            col = mix_rgb(col, crown_brown, is_cap);
+
+            col
+        }
+
+        // 2. 北長尾山雀 / 雪之妖精 (Long-Tailed Tit — middle-left of reference sheet)
+        SparrowVariant::LongTailedTit => {
+            let snow = [250.0, 251.0, 253.0]; // #FAFBFD pure snow-white puffball
+            let snow_shade = [235.0, 240.0, 247.0];
+            let back_blush = [242.0, 238.0, 242.0];
+
+            let mut col = mix_rgb(snow, snow_shade, smoothstep(-0.62, -0.88, b_dir.y));
+            let is_nape = smoothstep(1.90, 2.38, b_az) * smoothstep(-0.04, 0.24, b_dir.y);
+            col = mix_rgb(col, back_blush, is_nape * 0.50);
+            col
+        }
+
+        // 3. 紅頭長尾山雀 (Black-Throated Tit — top-left of reference sheet)
+        SparrowVariant::BlackThroatedTit => {
+            let belly = [250.0, 242.0, 238.0]; // #FAF2EE soft warm cream-white lower belly
+            let belly_shade = [238.0, 224.0, 218.0];
+            let rust = [200.0, 90.0, 50.0]; // #C85A32 rich rust-orange crown & broad chest band
+            let back_slate = [110.0, 120.0, 134.0]; // slate-grey mantle
+            let white_chin = [250.0, 249.0, 247.0];
+            let black_mask = [32.0, 30.0, 31.0]; // #201E1F bold black bandit mask
+
+            // Soft warm pinkish-white lower belly
+            let mut col = mix_rgb(belly, belly_shade, smoothstep(-0.58, -0.86, b_dir.y));
+
+            // BROAD vibrant rust-orange chest band sweeping cleanly across the ENTIRE front chest & flanks!
+            let chest_bot = -0.22 + 0.24 * (b_az / 1.95).powi(2);
+            let is_chest = smoothstep(2.10, 1.55, b_az)
+                * smoothstep(chest_bot - aa, chest_bot + aa, b_dir.y)
+                * smoothstep(0.48 + aa, 0.36, b_dir.y);
+            col = mix_rgb(col, rust, is_chest);
+
+            // Cool slate-grey back mantle
+            let is_back = smoothstep(1.52, 1.88, b_az) * smoothstep(-0.18, 0.06, b_dir.y);
+            col = mix_rgb(col, back_slate, is_back);
+
+            // Slim crisp pure-white chin & cheek collar tucked right below the black bandit mask!
+            let chin_bot = -0.22 + 0.14 * (h_az / 1.38).powi(2);
+            let is_chin = smoothstep(1.42, 1.18, h_az)
+                * smoothstep(chin_bot - aa, chin_bot + aa, h_el)
+                * smoothstep(0.08 + aa, 0.04, h_el);
+            col = mix_rgb(col, white_chin, is_chin);
+
+            // Cute tiny dark throat dot centered inside the white chin
+            let d_throat = ((h_az / 0.20).powi(2) + ((h_el + 0.10) / 0.085).powi(2)).sqrt();
+            let is_throat = 1.0 - smoothstep(0.80, 1.08, d_throat);
+            col = mix_rgb(col, black_mask, is_throat * is_chin);
+
+            // Bold thick black bandit eye mask wrapping across eyes & cheeks
+            let mask_top = 0.34 - 0.04 * (h_az / 1.45).powi(2);
+            let mask_bot = 0.04 + 0.04 * (h_az / 1.45).powi(2);
+            let is_mask = smoothstep(1.54, 1.30, h_az)
+                * smoothstep(mask_bot - aa, mask_bot + aa, h_el)
+                * smoothstep(mask_top + aa, mask_top - aa, h_el);
+            col = mix_rgb(col, black_mask, is_mask);
+
+            // Rich rust-orange crown cap covering top of head & curving down nape
+            let cap_line = 0.33 - 0.18 * smoothstep(1.25, 2.25, h_az);
+            let is_cap = smoothstep(cap_line - aa, cap_line + aa, h_el);
+            col = mix_rgb(col, rust, is_cap);
+
+            col
+        }
+
+        // 4. 灰藍山雀 (Azure Tit — top-center of reference sheet)
+        SparrowVariant::AzureTit => {
+            let snow = [247.0, 250.0, 253.0]; // #F7FAFD snowy white crown & round belly
+            let snow_shade = [228.0, 237.0, 247.0];
+            let eye_blue = [84.0, 116.0, 156.0]; // #54749C slate/sky-blue eye stripe
+            let nape_blue = [114.0, 152.0, 194.0]; // #7298C2 soft sky-blue nape & upper mantle
+
+            // Pure snow-white crown & huge snowy round belly
+            let mut col = mix_rgb(snow, snow_shade, smoothstep(-0.58, -0.86, b_dir.y));
+
+            // Soft sky-blue upper-back mantle strictly behind the shoulder (never bleeding onto the white crown!)
+            let is_back = smoothstep(1.75, 2.08, b_az)
+                * smoothstep(-0.08, 0.14, b_dir.y)
+                * smoothstep(0.45, 0.25, h_el);
+            col = mix_rgb(col, nape_blue, is_back);
+
+            // Delicate slate-blue / sky-blue eye stripe curving gracefully around the nape into a collar!
+            let stripe_center = 0.16 - 0.12 * smoothstep(0.95, 2.15, h_az);
+            let stripe_half = lerp(0.062, 0.105, smoothstep(0.90, 2.05, h_az));
+            let d_stripe = (h_el - stripe_center).abs();
+            let is_stripe = 1.0 - smoothstep(stripe_half - aa, stripe_half + aa, d_stripe);
+            let front_taper = smoothstep(0.04, 0.26, h_az) * 0.65 + 0.35;
+            let stripe_col = mix_rgb(eye_blue, nape_blue, smoothstep(1.15, 2.05, h_az));
+            col = mix_rgb(col, stripe_col, is_stripe * front_taper);
+
+            // Subtle crisp thin dark-blue eye-line accent
+            let core_stripe = (1.0 - smoothstep(0.030, 0.056, (h_el - 0.16).abs()))
+                * smoothstep(1.22, 0.88, h_az);
+            col = mix_rgb(col, [50.0, 76.0, 114.0], core_stripe * 0.72);
+
+            col
+        }
+
+        // 5. 紅耳鵯 (Red-Whiskered Bulbul — top-right of reference sheet)
+        SparrowVariant::RedWhiskeredBulbul => {
+            let belly = [245.0, 229.0, 218.0]; // #F5E5DA soft warm cream-peach belly
+            let belly_shade = [232.0, 208.0, 192.0];
+            let back_brown = [104.0, 77.0, 62.0]; // dark warm umber back
+            let hood_dark = [38.0, 33.0, 30.0]; // #26211E dark charcoal crest & hood
+            let cheek_white = [251.0, 250.0, 248.0];
+            let crimson_red = [217.0, 56.0, 50.0]; // #D93832 iconic crimson ear whisker!
+
+            // Huge clean soft warm cream-peach belly
+            let mut col = mix_rgb(belly, belly_shade, smoothstep(-0.58, -0.86, b_dir.y));
+
+            // Warm dark umber-brown back mantle
+            let is_back = smoothstep(1.32, 1.66, b_az) * smoothstep(-0.18, 0.06, b_dir.y);
+            col = mix_rgb(col, back_brown, is_back);
+
+            // Dark charcoal-black head hood & tall sharp pointed crest!
+            let hood_bot = 0.12 - 0.24 * smoothstep(0.95, 1.65, h_az)
+                + 0.14 * smoothstep(1.85, 2.55, h_az);
+            let is_hood = smoothstep(hood_bot - aa, hood_bot + aa, h_el);
+            col = mix_rgb(col, hood_dark, is_hood);
+
+            // Clean dark charcoal lower-cheek moustachial border framing the side/lower white cheek
+            let frame_bot = -0.28 + 0.14 * (h_az / 1.25).powi(2);
+            let is_cheek_frame = smoothstep(1.36, 1.14, h_az)
+                * smoothstep(0.22, 0.42, h_az) // open slightly at front throat just like reference!
+                * smoothstep(frame_bot - aa, frame_bot + aa, h_el)
+                * smoothstep(0.14 + aa, 0.10, h_el);
+            col = mix_rgb(col, hood_dark, is_cheek_frame);
+
+            // Bright pure-white puffy cheek patch nestled cleanly under the eye
+            let cheek_bot = -0.23 + 0.14 * (h_az / 1.20).powi(2);
+            let is_cheek = smoothstep(1.26, 1.04, h_az)
+                * smoothstep(cheek_bot - aa, cheek_bot + aa, h_el)
+                * smoothstep(0.12 + aa, 0.08, h_el);
+            col = mix_rgb(col, cheek_white, is_cheek);
+
+            // Iconic crisp TINY vibrant crimson-red ear whisker teardrop right behind/under the eye!
+            let d_red = (((h_az - 0.78) / 0.17).powi(2) + ((h_el - 0.10) / 0.072).powi(2)).sqrt();
+            let is_red = 1.0 - smoothstep(0.82, 1.06, d_red);
+            col = mix_rgb(col, crimson_red, is_red);
+
+            col
+        }
+
+        // 6. 家燕 (Barn Swallow — middle-right of reference sheet)
+        SparrowVariant::BarnSwallow => {
+            let belly = [250.0, 251.0, 253.0]; // #FAFBFD crisp pure-white round belly
+            let belly_shade = [234.0, 239.0, 246.0];
+            let navy = [38.0, 59.0, 94.0]; // #263B5E glossy deep navy-blue
+            let navy_hi = [54.0, 82.0, 126.0];
+            let slate_band = [96.0, 103.0, 116.0]; // #606774 distinct dark slate-grey chest band!
+            let rust = [217.0, 90.0, 43.0]; // #D95A2B vibrant rust-orange forehead & throat
+
+            // Crisp pure-white lower belly
+            let mut col = mix_rgb(belly, belly_shade, smoothstep(-0.58, -0.86, b_dir.y));
+
+            // Bold distinct dark slate-grey curved chest band directly beneath the rust throat!
+            let band_bot = -0.24 + 0.30 * (b_az / 1.65).powi(2);
+            let is_band = smoothstep(1.75, 1.38, b_az)
+                * smoothstep(band_bot - aa, band_bot + aa, b_dir.y)
+                * smoothstep(0.34 + aa, 0.24, b_dir.y);
+            col = mix_rgb(col, slate_band, is_band);
+
+            // Glossy deep navy-blue back mantle & crown hood
+            let is_back = smoothstep(1.38, 1.72, b_az) * smoothstep(-0.16, 0.08, b_dir.y);
+            col = mix_rgb(col, navy, is_back);
+
+            let hood_line = 0.08 - 0.14 * smoothstep(0.90, 1.95, h_az);
+            let is_hood = smoothstep(hood_line - aa, hood_line + aa, h_el);
+            let gloss = smoothstep(0.45, 0.88, h_el) * 0.45;
+            col = mix_rgb(col, mix_rgb(navy, navy_hi, gloss), is_hood);
+
+            // Vibrant rust-orange compact throat/bib right below beak (leaving the grey chest band clearly visible!)
+            let throat_bot = -0.24 + 0.22 * (h_az / 1.02).powi(2);
+            let is_throat = smoothstep(1.04, 0.84, h_az)
+                * smoothstep(throat_bot - aa, throat_bot + aa, h_el)
+                * smoothstep(0.10 + aa, 0.06, h_el);
+            col = mix_rgb(col, rust, is_throat);
+
+            // Vibrant rust-orange forehead patch above the beak!
+            let d_forehead = ((h_az / 0.46).powi(2) + ((h_el - 0.24) / 0.12).powi(2)).sqrt();
+            let is_forehead = 1.0 - smoothstep(0.84, 1.08, d_forehead);
+            col = mix_rgb(col, rust, is_forehead);
+
+            // Deep navy eye lore mask framing the eyes between rust forehead & rust throat
+            let d_eye_mask = (((h_az - 0.54) / 0.34).powi(2) + ((h_el - 0.16) / 0.105).powi(2)).sqrt();
+            let is_eye_mask = 1.0 - smoothstep(0.84, 1.08, d_eye_mask);
+            col = mix_rgb(col, [30.0, 46.0, 74.0], is_eye_mask);
+
+            col
+        }
+
+        // 7. 大山雀 (Great Tit — bottom-left of reference sheet)
+        SparrowVariant::GreatTit => {
+            let yellow = [250.0, 240.0, 166.0]; // #FAF0A6 soft butter-yellow round belly
+            let yellow_shade = [238.0, 224.0, 134.0];
+            let olive_back = [110.0, 122.0, 102.0]; // #6E7A66 olive-slate mantle
+            let jet_black = [34.0, 37.0, 42.0]; // #22252A glossy jet-black hood & vertical tie
+            let cheek_white = [250.0, 251.0, 253.0];
+
+            // Huge plump soft butter-yellow round belly
+            let mut col = mix_rgb(yellow, yellow_shade, smoothstep(-0.58, -0.86, b_dir.y));
+
+            // Olive-slate back mantle
+            let is_back = smoothstep(1.38, 1.72, b_az) * smoothstep(-0.18, 0.06, b_dir.y);
+            col = mix_rgb(col, olive_back, is_back);
+
+            // Iconic bold vertical black necktie stripe splitting the yellow belly straight down the center!
+            let tie_hw = lerp(0.145, 0.21, smoothstep(-0.65, 0.25, b_dir.y));
+            let is_tie = smoothstep(-0.10, 0.15, b_dir.x)
+                * (1.0 - smoothstep(tie_hw - aa, tie_hw + aa, b_dir.z.abs()))
+                * smoothstep(0.45 + aa, 0.35, b_dir.y);
+            col = mix_rgb(col, jet_black, is_tie);
+
+            // Glossy jet-black head cap, mask, collar & throat
+            let hood_bot = -0.22 + 0.18 * smoothstep(1.15, 2.05, h_az);
+            let is_hood = smoothstep(hood_bot - aa, hood_bot + aa, h_el);
+            col = mix_rgb(col, jet_black, is_hood);
+
+            // Crisp pure-white rounded cheek patches completely framed inside the jet-black hood!
+            let d_cheek = (((h_az - 0.88) / 0.44).powi(2) + ((h_el + 0.01) / 0.165).powi(2)).sqrt();
+            let is_cheek = 1.0 - smoothstep(0.86, 1.06, d_cheek);
+            col = mix_rgb(col, cheek_white, is_cheek);
+
+            col
+        }
+
+        // 8. 棕背伯勞 (Long-Tailed Shrike — bottom-center of reference sheet)
+        SparrowVariant::LongTailedShrike => {
+            let belly = [250.0, 243.0, 236.0]; // #FAF3EC clean soft cream belly
+            let belly_shade = [238.0, 226.0, 214.0];
+            let silver_grey = [166.0, 176.0, 186.0]; // #A6B0BA cool silver-grey crown & upper mantle
+            let cinnamon = [214.0, 128.0, 82.0]; // #D68052 warm cinnamon-orange flanks & lower back
+            let bandit_black = [34.0, 33.0, 35.0]; // #222123 bold jet-black bandit eye mask
+
+            // Clean soft cream round belly
+            let mut col = mix_rgb(belly, belly_shade, smoothstep(-0.58, -0.86, b_dir.y));
+
+            // Warm cinnamon-orange flanks & lower back wrapping richly along sides & shoulder!
+            let flank_bot = -0.30 + 0.18 * smoothstep(1.30, 0.76, b_az);
+            let is_flank = smoothstep(0.78, 1.08, b_az)
+                * smoothstep(flank_bot - aa, flank_bot + aa, b_dir.y)
+                * smoothstep(0.46 + aa, 0.24, b_dir.y);
+            col = mix_rgb(col, cinnamon, is_flank);
+
+            // Cool silver-grey crown & upper back mantle
+            let crown_line = 0.28 - 0.14 * smoothstep(1.25, 2.25, h_az);
+            let is_crown = smoothstep(crown_line - aa, crown_line + aa, h_el);
+            col = mix_rgb(col, silver_grey, is_crown);
+
+            // Bold thick jet-black bandit eye mask across forehead bridge & eyes!
+            let mask_top = 0.31 - 0.03 * (h_az / 1.38).powi(2);
+            let mask_bot = 0.05 + 0.04 * (h_az / 1.38).powi(2);
+            let is_mask = smoothstep(1.42, 1.18, h_az)
+                * smoothstep(mask_bot - aa, mask_bot + aa, h_el)
+                * smoothstep(mask_top + aa, mask_top - aa, h_el);
+            col = mix_rgb(col, bandit_black, is_mask);
+
+            col
         }
     }
-    // Mirror the side flank downy wisp on the -Z flank too
-    {
-        let wn = body_dir_to_world(pose, Vec3::new(0.32, -0.35, -0.88)).normalized();
-        let facing = wn.dot(vd);
-        if facing > 0.25 {
-            let p = proj(body_pt_to_world(pose, Vec3::new(5.5, -13.0, -13.0)));
-            let w_span = 3.6 * s * facing.clamp(0.45, 1.0);
-            stroke_quad_masked(
-                pixmap,
-                (p.x - w_span, p.y - 0.5 * s),
-                (p.x, p.y + 2.0 * s),
-                (p.x + w_span, p.y - 0.5 * s),
-                1.25 * s,
-                fluff_wisp_col,
-                mask,
-            );
-        }
+}
+
+/// Per-variant wing color palette `(main_fill, bar_accent, dark_tip)`.
+fn wing_palette(variant: SparrowVariant, is_near: bool) -> (Color, Color, Color) {
+    let k = if is_near { 1.0_f32 } else { 0.88_f32 };
+    let sc = |r: u8, g: u8, b: u8| -> Color {
+        c8(
+            (r as f32 * k) as u8,
+            (g as f32 * k) as u8,
+            (b as f32 * k) as u8,
+            255,
+        )
+    };
+    match variant {
+        SparrowVariant::TreeSparrow => (sc(142, 92, 60), sc(242, 224, 198), sc(64, 42, 30)),
+        SparrowVariant::LongTailedTit => (sc(46, 44, 48), sc(204, 168, 172), sc(248, 250, 252)),
+        SparrowVariant::BlackThroatedTit => (sc(104, 114, 128), sc(200, 92, 54), sc(42, 44, 48)),
+        SparrowVariant::AzureTit => (sc(48, 82, 134), sc(245, 249, 253), sc(118, 158, 202)),
+        SparrowVariant::RedWhiskeredBulbul => (sc(98, 72, 58), sc(126, 98, 82), sc(56, 40, 32)),
+        SparrowVariant::BarnSwallow => (sc(38, 59, 94), sc(60, 88, 132), sc(26, 40, 66)),
+        SparrowVariant::GreatTit => (sc(82, 92, 84), sc(244, 247, 250), sc(42, 46, 52)),
+        SparrowVariant::LongTailedShrike => (sc(214, 128, 82), sc(248, 244, 238), sc(34, 33, 36)),
     }
 }
 
@@ -850,78 +1047,111 @@ fn build_spread_wing_path(wing: &WingPose, origin: Vec2, s: f32) -> Option<Path>
     pb.finish()
 }
 
-/// Draws a single short wing (folded teardrop shell or spread flapping scalloped feather fan).
-fn draw_wing(pixmap: &mut Pixmap, wing: &WingPose, origin: Vec2, s: f32, is_near: bool) {
+/// Draws a single wing (compact tucked flat-vector wing along the upper-rear flank,
+/// or spread flapping scalloped feather fan during `FlapGlide`).
+fn draw_wing(
+    pixmap: &mut Pixmap,
+    wing: &WingPose,
+    variant: SparrowVariant,
+    origin: Vec2,
+    s: f32,
+    is_near: bool,
+) {
     let proj = |p: Vec3| project(p, origin, s);
     let sh = proj(wing.shoulder);
     let el = proj(wing.elbow);
     let tp = proj(wing.tip);
 
-    let wing_taupe = c8(146, 101, 66, 255);
-    let feather_dark = c8(82, 53, 35, 255);
-    let wing_bar_cream = c8(240, 230, 214, 255);
-    let outline_ink = c8(54, 34, 24, 255);
+    let (wing_main, wing_accent, wing_dark) = wing_palette(variant, is_near);
+    let ink_col = outline_ink();
 
     if wing.spread < 0.22 {
-        // Folded plump short teardrop wing resting snugly against the sparrow's side
+        // Cute rounded-shoulder folded wing-shell sloping cleanly along the upper-rear flank!
         let dx = tp.x - sh.x;
         let dy = tp.y - sh.y;
-        let len = dx.hypot(dy).max(4.0 * s);
+        let len = dx.hypot(dy).max(5.5 * s);
         let ang = dy.atan2(dx);
+        let ux = ang.cos();
+        let uy = ang.sin();
+        let nx = -uy;
+        let ny = ux;
+
         let cx = sh.x * 0.34 + el.x * 0.36 + tp.x * 0.30;
         let cy = sh.y * 0.34 + el.y * 0.36 + tp.y * 0.30;
-        let rx = (len * 0.58).max(7.2 * s);
-        let ry = (9.2 * s).min(rx * 0.78).max(4.6 * s);
+        let rx = (len * 0.56).max(7.8 * s);
+        let ry = (6.8 * s).min(rx * 0.68).max(4.4 * s);
 
-        let wing_fill = if is_near { wing_taupe } else { c8(126, 86, 56, 255) };
-        fill_ellipse_rot(pixmap, cx, cy, rx, ry, ang, wing_fill, None);
+        // Rounded front shoulder sweeping smoothly to a neat tucked rear wingtip!
+        let p_front_top = (cx - ux * rx * 0.65 - nx * ry * 0.85, cy - uy * rx * 0.65 - ny * ry * 0.85);
+        let p_front_bot = (cx - ux * rx * 0.65 + nx * ry * 0.85, cy - uy * rx * 0.65 + ny * ry * 0.85);
+        let p_shoulder_ctrl = (cx - ux * rx * 1.18, cy - uy * rx * 1.18);
+        let p_back = (cx + ux * rx * 1.02, cy + uy * rx * 1.02);
+        let c_top = (cx + ux * rx * 0.15 - nx * ry * 1.10, cy + uy * rx * 0.15 - ny * ry * 1.10);
+        let c_bot = (cx + ux * rx * 0.15 + nx * ry * 1.10, cy + uy * rx * 0.15 + ny * ry * 1.10);
 
-        // Clip feather bars inside folded wing ellipse
-        if let Some(unit) = PathBuilder::from_circle(0.0, 0.0, 1.0) {
-            let xf = Transform::from_scale(rx, ry)
-                .post_rotate(ang.to_degrees())
-                .post_translate(cx, cy);
+        let mut pb = PathBuilder::new();
+        pb.move_to(p_front_top.0, p_front_top.1);
+        pb.quad_to(c_top.0, c_top.1, p_back.0, p_back.1);
+        pb.quad_to(c_bot.0, c_bot.1, p_front_bot.0, p_front_bot.1);
+        pb.quad_to(p_shoulder_ctrl.0, p_shoulder_ctrl.1, p_front_top.0, p_front_top.1);
+        pb.close();
+
+        if let Some(wpath) = pb.finish() {
+            let mut fp = Paint::default();
+            fp.set_color(wing_main);
+            fp.anti_alias = true;
+            pixmap.fill_path(&wpath, &fp, FillRule::Winding, Transform::identity(), None);
+
+            // Clean flat-vector longitudinal layered wing feathers clipped inside `wpath`!
             if let Some(mut wmask) = Mask::new(pixmap.width(), pixmap.height()) {
-                wmask.fill_path(&unit, FillRule::Winding, true, xf);
-                let ux = ang.cos();
-                let uy = ang.sin();
-                let nx = -uy;
-                let ny = ux;
-                // Subtle pale cream sparrow wing-bar near upper-mid wing
-                let bx = cx - ux * rx * 0.22;
-                let by = cy - uy * rx * 0.22;
+                wmask.fill_path(&wpath, FillRule::Winding, true, Transform::identity());
+
+                // Lower/outer dark primary feather layer running smoothly along the wing length
+                let p0 = (cx - ux * rx * 0.45 + nx * ry * 0.48, cy - uy * rx * 0.45 + ny * ry * 0.48);
+                let p1 = (cx + ux * rx * 1.05 + nx * ry * 0.25, cy + uy * rx * 1.05 + ny * ry * 0.25);
                 stroke_line_masked(
                     pixmap,
-                    bx - nx * ry * 0.85,
-                    by - ny * ry * 0.85,
-                    bx + nx * ry * 0.85,
-                    by + ny * ry * 0.85,
-                    2.2 * s,
-                    wing_bar_cream,
+                    p0.0,
+                    p0.1,
+                    p1.0,
+                    p1.1,
+                    ry * 1.05,
+                    wing_dark,
                     Some(&wmask),
                 );
-                // 2 dark chocolate feather bar streaks along the folded wing
-                for &off in &[-0.36_f32, 0.14_f32] {
-                    let sx0 = cx + nx * ry * off - ux * rx * 0.10;
-                    let sy0 = cy + ny * ry * off - uy * rx * 0.10;
-                    let sx1 = cx + nx * ry * off + ux * rx * 0.88;
-                    let sy1 = cy + ny * ry * off + uy * rx * 0.88;
-                    stroke_line_masked(
-                        pixmap,
-                        sx0,
-                        sy0,
-                        sx1,
-                        sy1,
-                        2.1 * s,
-                        feather_dark,
-                        Some(&wmask),
-                    );
-                }
-            }
-        }
 
-        // Crisp dark ink contour around folded wing so it reads cleanly!
-        stroke_ellipse_rot(pixmap, cx, cy, rx, ry, ang, 1.45 * s, outline_ink);
+                // Crisp covert accent feather stripe running cleanly along mid-wing!
+                let b0 = (cx - ux * rx * 0.65, cy - uy * rx * 0.65);
+                let b1 = (cx + ux * rx * 0.72, cy + uy * rx * 0.72);
+                let bar_w = match variant {
+                    SparrowVariant::TreeSparrow | SparrowVariant::AzureTit | SparrowVariant::GreatTit => 2.5 * s,
+                    SparrowVariant::LongTailedTit | SparrowVariant::LongTailedShrike => 2.7 * s,
+                    _ => 1.7 * s,
+                };
+                stroke_line_masked(
+                    pixmap,
+                    b0.0,
+                    b0.1,
+                    b1.0,
+                    b1.1,
+                    bar_w,
+                    wing_accent,
+                    Some(&wmask),
+                );
+            }
+
+            // Bold crisp comic outline matching the orb!
+            let mut ip = Paint::default();
+            ip.set_color(ink_col);
+            ip.anti_alias = true;
+            let st = Stroke {
+                width: 2.10 * s,
+                line_cap: LineCap::Round,
+                line_join: LineJoin::Round,
+                ..Stroke::default()
+            };
+            pixmap.stroke_path(&wpath, &ip, &st, Transform::identity(), None);
+        }
     } else {
         // Outstretched flapping short wing with scalloped primary feather fan!
         let p0 = proj(wing.primaries[0]);
@@ -930,41 +1160,28 @@ fn draw_wing(pixmap: &mut Pixmap, wing: &WingPose, origin: Vec2, s: f32, is_near
         let p3 = proj(wing.primaries[3]);
 
         if let Some(wpath) = build_spread_wing_path(wing, origin, s) {
-            let shade_k = if is_near { 1.0 } else { 0.88 };
-            let fill_col = if wing.side < 0.0 && !is_near {
-                c8(124, 84, 54, 255)
-            } else {
-                c8(
-                    (148.0 * shade_k) as u8,
-                    (102.0 * shade_k) as u8,
-                    (67.0 * shade_k) as u8,
-                    255,
-                )
-            };
             let mut fill_p = Paint::default();
-            fill_p.set_color(fill_col);
+            fill_p.set_color(wing_main);
             fill_p.anti_alias = true;
             pixmap.fill_path(&wpath, &fill_p, FillRule::Winding, Transform::identity(), None);
 
-            // Clipped primary feather bars & pale covert wing-bar
+            // Clipped primary feather accents & covert wing-bar
             if let Some(mut wmask) = Mask::new(pixmap.width(), pixmap.height()) {
                 wmask.fill_path(&wpath, FillRule::Winding, true, Transform::identity());
-                // Darker outer primary tips
                 for &pt in &[p0, p1, p2, p3] {
-                    let mid_x = lerp(el.x, pt.x, 0.52);
-                    let mid_y = lerp(el.y, pt.y, 0.52);
+                    let mid_x = lerp(el.x, pt.x, 0.50);
+                    let mid_y = lerp(el.y, pt.y, 0.50);
                     stroke_line_masked(
                         pixmap,
                         mid_x,
                         mid_y,
                         pt.x,
                         pt.y,
-                        3.4 * s,
-                        feather_dark,
+                        3.5 * s,
+                        wing_dark,
                         Some(&wmask),
                     );
                 }
-                // Cream sparrow covert bar across mid-wing
                 let b0 = (lerp(sh.x, p0.x, 0.45), lerp(sh.y, p0.y, 0.45));
                 let b1 = (lerp(sh.x, p3.x, 0.52), lerp(sh.y, p3.y, 0.52));
                 stroke_line_masked(
@@ -973,18 +1190,18 @@ fn draw_wing(pixmap: &mut Pixmap, wing: &WingPose, origin: Vec2, s: f32, is_near
                     b0.1,
                     b1.0,
                     b1.1,
-                    2.5 * s,
-                    wing_bar_cream,
+                    2.6 * s,
+                    wing_accent,
                     Some(&wmask),
                 );
             }
 
-            // Crisp dark ink outline around the entire outstretched flapping wing!
+            // Crisp bold dark comic outline around the outstretched wing
             let mut ink_p = Paint::default();
-            ink_p.set_color(outline_ink);
+            ink_p.set_color(ink_col);
             ink_p.anti_alias = true;
             let st = Stroke {
-                width: 1.55 * s,
+                width: 2.15 * s,
                 line_cap: LineCap::Round,
                 line_join: LineJoin::Round,
                 ..Stroke::default()
@@ -994,84 +1211,150 @@ fn draw_wing(pixmap: &mut Pixmap, wing: &WingPose, origin: Vec2, s: f32, is_near
     }
 }
 
-/// Draws the perky upturned short tail feathers with dark shafts & crisp outer ink contour.
+/// Draws the perky upturned tail with bold comic outline:
+/// - Iconic V-notched twin-feather tail for standard "球球啾" songbirds
+/// - Deeply forked glossy navy-blue swallow tail with crisp white inner spots for `BarnSwallow`
+/// - Taller sleek upright jet-black tail for `LongTailedShrike`
 fn draw_tail_feathers(
     pixmap: &mut Pixmap,
+    variant: SparrowVariant,
     base: Projected,
     mid: Projected,
     tips: &[Projected; 3],
     s: f32,
 ) {
-    let tail_brown = c8(120, 80, 52, 255);
-    let tail_dark = c8(72, 46, 30, 255);
-    let outline_ink = c8(54, 34, 24, 255);
+    let ink_col = outline_ink();
+    let (tail_fill, tail_stripe) = match variant {
+        SparrowVariant::TreeSparrow => (c8(116, 74, 48, 255), Some(c8(82, 50, 32, 255))),
+        SparrowVariant::LongTailedTit => (c8(38, 36, 40, 255), Some(c8(248, 250, 253, 255))),
+        SparrowVariant::BlackThroatedTit => (c8(46, 50, 58, 255), Some(c8(244, 246, 250, 255))),
+        SparrowVariant::AzureTit => (c8(48, 82, 134, 255), Some(c8(246, 249, 253, 255))),
+        SparrowVariant::RedWhiskeredBulbul => (c8(88, 62, 48, 255), Some(c8(56, 38, 30, 255))),
+        SparrowVariant::BarnSwallow => (c8(34, 52, 84, 255), Some(c8(246, 248, 252, 255))),
+        SparrowVariant::GreatTit => (c8(44, 48, 54, 255), Some(c8(244, 247, 250, 255))),
+        SparrowVariant::LongTailedShrike => (c8(34, 33, 36, 255), Some(c8(78, 78, 84, 255))),
+    };
 
-    // Draw 3 layered overlapping rounded feathers (outer two first, center feather on top)
-    for &idx in &[0usize, 2usize, 1usize] {
-        let tip = tips[idx];
-        let dx = tip.x - base.x;
-        let dy = tip.y - base.y;
-        let len = dx.hypot(dy).max(2.0 * s);
-        let nx = -dy / len;
-        let ny = dx / len;
-        let hw_base = 3.2 * s;
-        let hw_tip = 2.6 * s;
+    let t_left = tips[0];
+    let t_notch = tips[1];
+    let t_right = tips[2];
 
-        let mut pb = PathBuilder::new();
-        pb.move_to(base.x - nx * hw_base, base.y - ny * hw_base);
-        pb.quad_to(
-            mid.x - nx * hw_base * 0.95,
-            mid.y - ny * hw_base * 0.95,
-            tip.x - nx * hw_tip,
-            tip.y - ny * hw_tip,
-        );
-        pb.quad_to(
-            tip.x + (dx / len) * 2.4 * s,
-            tip.y + (dy / len) * 2.4 * s,
-            tip.x + nx * hw_tip,
-            tip.y + ny * hw_tip,
-        );
-        pb.quad_to(
-            mid.x + nx * hw_base * 0.95,
-            mid.y + ny * hw_base * 0.95,
-            base.x + nx * hw_base,
-            base.y + ny * hw_base,
-        );
-        pb.close();
+    let center_tip_x = 0.5 * (t_left.x + t_right.x);
+    let center_tip_y = 0.5 * (t_left.y + t_right.y);
+    let dx = center_tip_x - base.x;
+    let dy = center_tip_y - base.y;
+    let len = dx.hypot(dy).max(2.0 * s);
+    let ux = dx / len;
+    let uy = dy / len;
+    let nx = -uy;
+    let ny = ux;
 
-        if let Some(fpath) = pb.finish() {
-            let mut fill_p = Paint::default();
-            fill_p.set_color(if idx == 1 { tail_brown } else { c8(104, 68, 44, 255) });
-            fill_p.anti_alias = true;
-            pixmap.fill_path(&fpath, &fill_p, FillRule::Winding, Transform::identity(), None);
+    let (hw_base, hw_tip_pad) = match variant {
+        SparrowVariant::BarnSwallow => (4.4 * s, 1.4 * s),
+        SparrowVariant::LongTailedShrike => (4.0 * s, 2.4 * s),
+        _ => (4.5 * s, 2.6 * s),
+    };
 
-            // Subtle dark central feather shaft line
-            stroke_line_masked(
-                pixmap,
-                lerp(base.x, mid.x, 0.4),
-                lerp(base.y, mid.y, 0.4),
-                lerp(mid.x, tip.x, 0.85),
-                lerp(mid.y, tip.y, 0.85),
-                1.05 * s,
-                tail_dark,
-                None,
-            );
+    // Order left/right tip consistently with screen normal `n` so the polygon never self-intersects!
+    let proj_l = (t_left.x - center_tip_x) * nx + (t_left.y - center_tip_y) * ny;
+    let proj_r = (t_right.x - center_tip_x) * nx + (t_right.y - center_tip_y) * ny;
+    let (tip_neg, tip_pos) = if proj_l <= proj_r {
+        (t_left, t_right)
+    } else {
+        (t_right, t_left)
+    };
 
-            let mut ink_p = Paint::default();
-            ink_p.set_color(outline_ink);
-            ink_p.anti_alias = true;
-            let st = Stroke {
-                width: 1.45 * s,
-                line_cap: LineCap::Round,
-                line_join: LineJoin::Round,
-                ..Stroke::default()
-            };
-            pixmap.stroke_path(&fpath, &ink_p, &st, Transform::identity(), None);
+    // Ensure crisp V-notch width even in pure side-profile views where left/right tips overlap in screen space
+    let sep = (tip_pos.x - tip_neg.x).hypot(tip_pos.y - tip_neg.y);
+    let min_sep = match variant {
+        SparrowVariant::BarnSwallow => 8.5 * s,
+        SparrowVariant::LongTailedShrike => 4.2 * s,
+        _ => 6.2 * s,
+    };
+    let extra_spread = ((min_sep - sep).max(0.0)) * 0.5;
+    let p_neg = (tip_neg.x - nx * (extra_spread + hw_tip_pad * 0.4), tip_neg.y - ny * (extra_spread + hw_tip_pad * 0.4));
+    let p_pos = (tip_pos.x + nx * (extra_spread + hw_tip_pad * 0.4), tip_pos.y + ny * (extra_spread + hw_tip_pad * 0.4));
+
+    let notch_pt = match variant {
+        SparrowVariant::LongTailedShrike => {
+            // Sleek clean squared/gently rounded shrike tail tip (minimal notch!)
+            (center_tip_x + ux * 1.4 * s, center_tip_y + uy * 1.4 * s)
         }
+        SparrowVariant::BarnSwallow => {
+            // Deep dramatic swallow V-fork!
+            (lerp(mid.x, t_notch.x, 0.72), lerp(mid.y, t_notch.y, 0.72))
+        }
+        _ => {
+            // Cute crisp V-notched twin-feather tail!
+            (lerp(center_tip_x, mid.x, 0.34), lerp(center_tip_y, mid.y, 0.34))
+        }
+    };
+
+    let mut pb = PathBuilder::new();
+    pb.move_to(base.x - nx * hw_base, base.y - ny * hw_base);
+    pb.quad_to(
+        mid.x - nx * hw_base * 0.96,
+        mid.y - ny * hw_base * 0.96,
+        p_neg.0,
+        p_neg.1,
+    );
+    pb.line_to(notch_pt.0, notch_pt.1);
+    pb.line_to(p_pos.0, p_pos.1);
+    pb.quad_to(
+        mid.x + nx * hw_base * 0.96,
+        mid.y + ny * hw_base * 0.96,
+        base.x + nx * hw_base,
+        base.y + ny * hw_base,
+    );
+    pb.close();
+
+    if let Some(tpath) = pb.finish() {
+        let mut fp = Paint::default();
+        fp.set_color(tail_fill);
+        fp.anti_alias = true;
+        pixmap.fill_path(&tpath, &fp, FillRule::Winding, Transform::identity(), None);
+
+        // Species-specific tail detail clipped cleanly inside `tpath`
+        if let Some(stripe_col) = tail_stripe {
+            if let Some(mut tmask) = Mask::new(pixmap.width(), pixmap.height()) {
+                tmask.fill_path(&tpath, FillRule::Winding, true, Transform::identity());
+                if variant == SparrowVariant::BarnSwallow {
+                    // Iconic tiny crisp white inner tail spots on the forked swallow tail!
+                    let sp1 = (lerp(mid.x, p_neg.0, 0.45), lerp(mid.y, p_neg.1, 0.45));
+                    let sp2 = (lerp(mid.x, p_pos.0, 0.45), lerp(mid.y, p_pos.1, 0.45));
+                    fill_ellipse_rot(pixmap, sp1.0, sp1.1, 1.55 * s, 1.1 * s, uy.atan2(ux), stripe_col, Some(&tmask));
+                    fill_ellipse_rot(pixmap, sp2.0, sp2.1, 1.55 * s, 1.1 * s, uy.atan2(ux), stripe_col, Some(&tmask));
+                } else {
+                    // Crisp longitudinal feather stripe along center/edge
+                    stroke_line_masked(
+                        pixmap,
+                        lerp(base.x, mid.x, 0.35),
+                        lerp(base.y, mid.y, 0.35),
+                        lerp(mid.x, center_tip_x, 0.90),
+                        lerp(mid.y, center_tip_y, 0.90),
+                        1.75 * s,
+                        stripe_col,
+                        Some(&tmask),
+                    );
+                }
+            }
+        }
+
+        // Bold crisp comic outline around the tail!
+        let mut ip = Paint::default();
+        ip.set_color(ink_col);
+        ip.anti_alias = true;
+        let st = Stroke {
+            width: 2.15 * s,
+            line_cap: LineCap::Round,
+            line_join: LineJoin::Round,
+            ..Stroke::default()
+        };
+        pixmap.stroke_path(&tpath, &ip, &st, Transform::identity(), None);
     }
 }
 
-/// Draws a single dainty orange-ochre stick leg with 4 tiny forked toes.
+/// Draws ultra-tiny cute dark-black 3-toe stick feet tucked right under the bottom edge of the orb!
 /// When `halo_only` is true, draws only the white die-cut sticker border halo.
 fn draw_foot(pixmap: &mut Pixmap, foot: &FootPose, origin: Vec2, s: f32, halo_only: bool) {
     if foot.visibility <= 0.04 {
@@ -1091,8 +1374,8 @@ fn draw_foot(pixmap: &mut Pixmap, foot: &FootPose, origin: Vec2, s: f32, halo_on
     let a = foot.visibility;
     if halo_only {
         let white = rgba_clamped(0.97, 0.97, 0.96, a);
-        let w_leg = 6.2 * s;
-        let w_toe = 5.4 * s;
+        let w_leg = 5.4 * s;
+        let w_toe = 4.8 * s;
         stroke_line_masked(pixmap, hip.x, hip.y, ankle.x, ankle.y, w_leg, white, None);
         stroke_line_masked(pixmap, ankle.x, ankle.y, f.x, f.y, w_leg, white, None);
         for t in &toes {
@@ -1101,25 +1384,21 @@ fn draw_foot(pixmap: &mut Pixmap, foot: &FootPose, origin: Vec2, s: f32, halo_on
         return;
     }
 
-    let ink = rgba_clamped(0.28, 0.18, 0.11, a);
-    let orange = rgba_clamped(0.88, 0.54, 0.18, a);
-
-    // Dark outline pass
-    stroke_line_masked(pixmap, hip.x, hip.y, ankle.x, ankle.y, 3.3 * s, ink, None);
-    stroke_line_masked(pixmap, ankle.x, ankle.y, f.x, f.y, 3.1 * s, ink, None);
+    // Ultra-crisp jet-black / dark-charcoal tiny cute 3-toe stick feet matching the reference sheet!
+    let ink = rgba_clamped(
+        OUTLINE_INK_RGB[0] / 255.0,
+        OUTLINE_INK_RGB[1] / 255.0,
+        OUTLINE_INK_RGB[2] / 255.0,
+        a,
+    );
+    stroke_line_masked(pixmap, hip.x, hip.y, ankle.x, ankle.y, 2.05 * s, ink, None);
+    stroke_line_masked(pixmap, ankle.x, ankle.y, f.x, f.y, 1.95 * s, ink, None);
     for t in &toes {
-        stroke_line_masked(pixmap, f.x, f.y, t.x, t.y, 2.55 * s, ink, None);
-    }
-
-    // Dainty orange-ochre core pass
-    stroke_line_masked(pixmap, hip.x, hip.y, ankle.x, ankle.y, 1.75 * s, orange, None);
-    stroke_line_masked(pixmap, ankle.x, ankle.y, f.x, f.y, 1.65 * s, orange, None);
-    for t in &toes {
-        stroke_line_masked(pixmap, f.x, f.y, t.x, t.y, 1.25 * s, orange, None);
+        stroke_line_masked(pixmap, f.x, f.y, t.x, t.y, 1.65 * s, ink, None);
     }
 }
 
-/// Draws the white die-cut sticker halo behind the triangular beak using the exact beak silhouette.
+/// Draws the white die-cut sticker halo behind the triangular beak.
 fn draw_beak_sticker_halo(
     pixmap: &mut Pixmap,
     pose: &SparrowPose,
@@ -1133,15 +1412,15 @@ fn draw_beak_sticker_halo(
     let lo_tip = proj(pose.beak_lower_tip);
 
     let up_w = head_dir_to_world(pose, Vec3::new(0.0, 1.0, 0.0)).normalized();
-    let up_p = proj(pose.beak_base.add(up_w.scale(3.6)));
+    let up_p = proj(pose.beak_base.add(up_w.scale(2.8)));
     let ux = up_p.x - base.x;
     let uy = up_p.y - base.y;
     let ulen = ux.hypot(uy).max(1.0);
     let nx = ux / ulen;
     let ny = uy / ulen;
 
-    let top_base = (base.x + nx * 3.2 * s, base.y + ny * 3.2 * s);
-    let bot_base = (base.x - nx * 2.6 * s, base.y - ny * 2.6 * s);
+    let top_base = (base.x + nx * 2.5 * s, base.y + ny * 2.5 * s);
+    let bot_base = (base.x - nx * 2.1 * s, base.y - ny * 2.1 * s);
 
     let mut pb = PathBuilder::new();
     pb.move_to(top_base.0, top_base.1);
@@ -1165,40 +1444,60 @@ fn draw_beak_sticker_halo(
     }
 }
 
-/// Draws the cute golden-ochre triangular short beak (upper & lower mandible + open pink mouth when chirping).
+/// Draws the cute dark-grey/charcoal downward-pointing triangular "球球啾" beak
+/// (and tiny adorable dark-dot mini-beak on `LongTailedTit`).
 fn draw_beak(pixmap: &mut Pixmap, pose: &SparrowPose, origin: Vec2, s: f32) {
     let proj = |p: Vec3| project(p, origin, s);
     let base = proj(pose.beak_base);
     let up_tip = proj(pose.beak_upper_tip);
     let lo_tip = proj(pose.beak_lower_tip);
 
-    let beak_gold = c8(232, 168, 56, 255);
-    let beak_lower = c8(212, 142, 36, 255);
-    let beak_hi = c8(250, 212, 126, 255);
-    let mouth_pink = c8(214, 96, 98, 255);
-    let outline_ink = c8(54, 34, 24, 255);
+    let ink_col = outline_ink();
+    let (beak_top, beak_bot, beak_hi) = match pose.variant {
+        SparrowVariant::LongTailedTit => (
+            c8(46, 44, 46, 255),
+            c8(30, 28, 30, 255),
+            c8(96, 94, 98, 255),
+        ),
+        SparrowVariant::TreeSparrow | SparrowVariant::RedWhiskeredBulbul => (
+            c8(98, 92, 90, 255),
+            c8(52, 48, 48, 255),
+            c8(138, 134, 132, 255),
+        ),
+        _ => (
+            c8(88, 92, 100, 255),
+            c8(44, 46, 52, 255),
+            c8(130, 136, 146, 255),
+        ),
+    };
+    let mouth_pink = c8(218, 102, 104, 255);
 
-    // Compute head-up screen direction for beak base height
+    // Compact scale for LongTailedTit's iconic tiny mini-beak; bolder triangular beak for the other 7!
+    let b_scale = if pose.variant == SparrowVariant::LongTailedTit {
+        0.65
+    } else {
+        1.22
+    };
+
     let up_w = head_dir_to_world(pose, Vec3::new(0.0, 1.0, 0.0)).normalized();
-    let up_p = proj(pose.beak_base.add(up_w.scale(3.6)));
+    let up_p = proj(pose.beak_base.add(up_w.scale(2.8)));
     let ux = up_p.x - base.x;
     let uy = up_p.y - base.y;
     let ulen = ux.hypot(uy).max(1.0);
     let nx = ux / ulen;
     let ny = uy / ulen;
 
-    // Also compute side width for front-view triangular diamond fullness
     let side_w = head_dir_to_world(pose, Vec3::new(0.0, 0.0, 1.0)).normalized();
-    let side_p = proj(pose.beak_base.add(side_w.scale(3.8)));
+    let side_p = proj(pose.beak_base.add(side_w.scale(3.3 * b_scale)));
     let sx_v = side_p.x - base.x;
     let sy_v = side_p.y - base.y;
 
-    let top_base = (base.x + nx * 3.4 * s, base.y + ny * 3.4 * s);
-    let bot_base = (base.x - nx * 2.8 * s, base.y - ny * 2.8 * s);
-    let side_l = (base.x - sx_v * 0.95, base.y - sy_v * 0.95);
-    let side_r = (base.x + sx_v * 0.95, base.y + sy_v * 0.95);
+    let top_base = (base.x + nx * 2.8 * b_scale * s, base.y + ny * 2.8 * b_scale * s);
+    let bot_base = (base.x - nx * 2.1 * b_scale * s, base.y - ny * 2.1 * b_scale * s);
+    let side_l = (base.x - sx_v * 0.92, base.y - sy_v * 0.92);
+    let side_r = (base.x + sx_v * 0.92, base.y + sy_v * 0.92);
 
-    // Open mouth crimson-pink interior when chirping
+    // Open mouth coral-pink interior when chirping
     if pose.beak_open > 0.12 {
         let mut mpb = PathBuilder::new();
         mpb.move_to(base.x, base.y);
@@ -1213,7 +1512,7 @@ fn draw_beak(pixmap: &mut Pixmap, pose: &SparrowPose, origin: Vec2, s: f32) {
         }
     }
 
-    // Lower beak triangle
+    // Lower beak mandible
     let mut lpb = PathBuilder::new();
     lpb.move_to(side_l.0, side_l.1);
     lpb.line_to(bot_base.0, bot_base.1);
@@ -1222,15 +1521,15 @@ fn draw_beak(pixmap: &mut Pixmap, pose: &SparrowPose, origin: Vec2, s: f32) {
     lpb.close();
     if let Some(lpath) = lpb.finish() {
         let mut lp = Paint::default();
-        lp.set_color(beak_lower);
+        lp.set_color(beak_bot);
         lp.anti_alias = true;
         pixmap.fill_path(&lpath, &lp, FillRule::Winding, Transform::identity(), None);
 
         let mut ip = Paint::default();
-        ip.set_color(outline_ink);
+        ip.set_color(ink_col);
         ip.anti_alias = true;
         let st = Stroke {
-            width: 1.30 * s,
+            width: 1.45 * s,
             line_cap: LineCap::Round,
             line_join: LineJoin::Round,
             ..Stroke::default()
@@ -1238,7 +1537,7 @@ fn draw_beak(pixmap: &mut Pixmap, pose: &SparrowPose, origin: Vec2, s: f32) {
         pixmap.stroke_path(&lpath, &ip, &st, Transform::identity(), None);
     }
 
-    // Upper beak triangle (plump cute golden-ochre cone)
+    // Upper downward-pointing cute dark triangular beak
     let mut upb = PathBuilder::new();
     upb.move_to(side_l.0, side_l.1);
     upb.quad_to(top_base.0, top_base.1, side_r.0, side_r.1);
@@ -1246,27 +1545,27 @@ fn draw_beak(pixmap: &mut Pixmap, pose: &SparrowPose, origin: Vec2, s: f32) {
     upb.close();
     if let Some(upath) = upb.finish() {
         let mut up = Paint::default();
-        up.set_color(beak_gold);
+        up.set_color(beak_top);
         up.anti_alias = true;
         pixmap.fill_path(&upath, &up, FillRule::Winding, Transform::identity(), None);
 
-        // Warm upper beak highlight glint
+        // Subtle cool slate upper ridge sheen
         stroke_line_masked(
             pixmap,
             lerp(top_base.0, base.x, 0.35),
             lerp(top_base.1, base.y, 0.35),
-            lerp(base.x, up_tip.x, 0.65),
-            lerp(base.y, up_tip.y, 0.65),
-            1.15 * s,
+            lerp(base.x, up_tip.x, 0.62),
+            lerp(base.y, up_tip.y, 0.62),
+            0.95 * s,
             beak_hi,
             None,
         );
 
         let mut ip = Paint::default();
-        ip.set_color(outline_ink);
+        ip.set_color(ink_col);
         ip.anti_alias = true;
         let st = Stroke {
-            width: 1.35 * s,
+            width: 1.50 * s,
             line_cap: LineCap::Round,
             line_join: LineJoin::Round,
             ..Stroke::default()
@@ -1275,9 +1574,9 @@ fn draw_beak(pixmap: &mut Pixmap, pose: &SparrowPose, origin: Vec2, s: f32) {
     }
 }
 
-/// Draws the Eurasian tree sparrow's iconic dark chocolate cheek spots, tiny chin bib,
-/// and shiny dark bead/sticker eyes with white highlight glints.
-/// Strictly culled to the front hemisphere (`facing > 0.14`) so eyes NEVER clip through the back of the head!
+/// Draws the signature "球球啾" cozy almond/horizontal dark eyes with subtle crisp white
+/// lower/outer rim (or ultra-minimal dark bean eyes on `LongTailedTit`), strictly front-culled
+/// (`facing > 0.18`) so eyes NEVER clip onto back views!
 fn draw_sparrow_face(
     pixmap: &mut Pixmap,
     pose: &SparrowPose,
@@ -1301,124 +1600,137 @@ fn draw_sparrow_face(
         Some((project(wp, origin, s), facing))
     };
 
-    let cheek_spot_col = c8(42, 30, 26, 255); // #2A1E1A
-    let eye_dark = c8(26, 20, 18, 255);
-    let glint_white = c8(255, 255, 255, 248);
+    let eye_dark = c8(24, 22, 22, 255);
+    let rim_white = c8(252, 251, 249, 252);
+    let is_snow_fairy = pose.variant == SparrowVariant::LongTailedTit;
+    let has_dark_mask = matches!(
+        pose.variant,
+        SparrowVariant::TreeSparrow
+            | SparrowVariant::BlackThroatedTit
+            | SparrowVariant::RedWhiskeredBulbul
+            | SparrowVariant::BarnSwallow
+            | SparrowVariant::GreatTit
+            | SparrowVariant::LongTailedShrike
+    );
 
-    // 1. Iconic Eurasian tree sparrow dark chocolate cheek spots (one on each fluffy white cheek!)
+    // Strictly front-culled cozy "球球啾" eyes closely flanking the beak (`az = ±0.50, el = +0.16`)!
     for side in [-1.0_f32, 1.0] {
-        if let Some((cp, facing)) = project_on_head(side * 1.18, -0.22, 0.20) {
-            let f = facing.clamp(0.35, 1.0);
-            fill_ellipse_rot(
-                pixmap,
-                cp.x,
-                cp.y,
-                4.25 * s * f,
-                3.55 * s,
-                side * 0.18,
-                cheek_spot_col,
-                body_mask,
-            );
-        }
-    }
-
-    // 2. Tiny cute dark chocolate chin/throat bib right under the golden beak
-    if let Some((bp, facing)) = project_on_head(0.0, -0.46, 0.18) {
-        let f = facing.clamp(0.35, 1.0);
-        fill_ellipse_rot(
-            pixmap,
-            bp.x,
-            bp.y + 0.5 * s,
-            3.8 * s * f,
-            2.6 * s,
-            0.0,
-            cheek_spot_col,
-            body_mask,
-        );
-    }
-
-    // 3. Cute shiny dark bead/sticker eyes (strictly front-culled at facing > 0.20!)
-    for side in [-1.0_f32, 1.0] {
-        if let Some((ep, facing)) = project_on_head(side * 0.68, 0.08, 0.20) {
-            let f = facing.clamp(0.38, 1.0);
-            let rx = 3.55 * s * f;
-            let ry = 3.65 * s;
+        if let Some((ep, facing)) = project_on_head(side * 0.50, 0.16, 0.18) {
+            let f = facing.clamp(0.36, 1.0);
+            let tilt = -side * 0.08;
 
             match pose.eye_mode {
                 SparrowEyeMode::Open => {
-                    // Subtle warm rosy-peach puffball cheek blush below each bead eye
-                    if facing > 0.30 {
+                    if is_snow_fairy {
+                        // Ultra-minimal adorable dark horizontal oval/bean eyes on pure snow-white!
+                        let rx = 3.55 * s * f;
+                        let ry = 2.00 * s;
+                        let px = ep.x + pose.eye_look.x * 0.35 * s * f;
+                        let py = ep.y + pose.eye_look.y * 0.25 * s;
+                        fill_ellipse_rot(pixmap, px, py, rx, ry, tilt, eye_dark, body_mask);
+                    } else {
+                        // Signature "球球啾" super-chill cozy horizontal almond eye with subtle crisp white lower/outer crescent!
+                        let rim_rx = 4.65 * s * f;
+                        let rim_ry = 1.70 * s;
                         fill_ellipse_rot(
                             pixmap,
-                            ep.x + side * 0.5 * s,
-                            ep.y + 3.7 * s,
-                            2.6 * s * f,
-                            1.4 * s,
-                            0.0,
-                            c8(245, 162, 152, 92),
+                            ep.x,
+                            ep.y + 0.85 * s,
+                            rim_rx,
+                            rim_ry,
+                            tilt,
+                            rim_white,
+                            body_mask,
+                        );
+                        let rx = 4.05 * s * f;
+                        let ry = 1.65 * s;
+                        let px = ep.x + pose.eye_look.x * 0.45 * s * f;
+                        let py = ep.y + pose.eye_look.y * 0.25 * s;
+                        fill_ellipse_rot(pixmap, px, py, rx, ry, tilt, eye_dark, body_mask);
+                    }
+                }
+                SparrowEyeMode::Focused => {
+                    if !is_snow_fairy {
+                        fill_ellipse_rot(
+                            pixmap,
+                            ep.x,
+                            ep.y + 0.40 * s,
+                            4.10 * s * f,
+                            1.85 * s,
+                            tilt,
+                            rim_white,
                             body_mask,
                         );
                     }
-                    // Subtle warm eye-ring rim for crisp charm
-                    fill_ellipse_rot(pixmap, ep.x, ep.y, rx, ry, 0.0, eye_dark, None);
-                    // Main crisp glossy white highlight glint (upper-left)
-                    let hx = ep.x - rx * 0.28 + pose.eye_look.x * 0.5 * s * f;
-                    let hy = ep.y - ry * 0.30 + pose.eye_look.y * 0.4 * s;
-                    fill_circle(pixmap, hx, hy, (1.28 * s * f.sqrt()).max(0.75 * s), glint_white);
-                    // Tiny secondary lower-right sparkle
-                    fill_circle(
+                    fill_ellipse_rot(
                         pixmap,
-                        ep.x + rx * 0.26,
-                        ep.y + ry * 0.26,
-                        (0.55 * s * f.sqrt()).max(0.38 * s),
-                        c8(255, 255, 255, 210),
-                    );
-                }
-                SparrowEyeMode::Focused => {
-                    fill_ellipse_rot(pixmap, ep.x, ep.y, rx * 1.04, ry * 0.84, 0.0, eye_dark, None);
-                    fill_circle(
-                        pixmap,
-                        ep.x - rx * 0.26,
-                        ep.y - ry * 0.20,
-                        (1.12 * s * f.sqrt()).max(0.7 * s),
-                        glint_white,
+                        ep.x,
+                        ep.y,
+                        3.35 * s * f,
+                        1.25 * s,
+                        tilt,
+                        eye_dark,
+                        body_mask,
                     );
                 }
                 SparrowEyeMode::Blink | SparrowEyeMode::Sleep => {
-                    // Cozy closed downward arcs (`u u`)
+                    let rx = 3.4 * s * f;
+                    // On dark-masked birds, draw a clean crisp white contrast rim so closed eyes stay crystal-clear!
+                    if has_dark_mask {
+                        stroke_quad_masked(
+                            pixmap,
+                            (ep.x - rx, ep.y - 0.3 * s),
+                            (ep.x, ep.y + 2.0 * s),
+                            (ep.x + rx, ep.y - 0.3 * s),
+                            3.0 * s,
+                            rim_white,
+                            body_mask,
+                        );
+                    }
                     stroke_quad_masked(
                         pixmap,
-                        (ep.x - rx * 1.02, ep.y - 0.4 * s),
-                        (ep.x, ep.y + 2.4 * s),
-                        (ep.x + rx * 1.02, ep.y - 0.4 * s),
-                        1.75 * s,
-                        cheek_spot_col,
-                        None,
+                        (ep.x - rx, ep.y - 0.3 * s),
+                        (ep.x, ep.y + 2.0 * s),
+                        (ep.x + rx, ep.y - 0.3 * s),
+                        1.65 * s,
+                        eye_dark,
+                        body_mask,
                     );
-                    // Soft rosy sleep cheek blush beneath cozy closed eyes
-                    if pose.eye_mode == SparrowEyeMode::Sleep && facing > 0.28 {
+                    // Subtle cozy rosy blush on light-faced birds during mochi sleep
+                    if pose.eye_mode == SparrowEyeMode::Sleep && facing > 0.28 && !has_dark_mask {
                         fill_ellipse_rot(
                             pixmap,
-                            ep.x + side * 0.6 * s,
-                            ep.y + 3.4 * s,
-                            2.8 * s * f,
-                            1.5 * s,
+                            ep.x + side * 0.5 * s,
+                            ep.y + 3.1 * s,
+                            2.4 * s * f,
+                            1.25 * s,
                             0.0,
-                            c8(242, 162, 152, 110),
+                            c8(245, 166, 162, 105),
                             body_mask,
                         );
                     }
                 }
                 SparrowEyeMode::Happy => {
-                    // Joyful upward happy arcs (`^ ^`)
+                    let rx = 3.5 * s * f;
+                    if has_dark_mask {
+                        stroke_quad_masked(
+                            pixmap,
+                            (ep.x - rx, ep.y + 0.9 * s),
+                            (ep.x, ep.y - 2.4 * s),
+                            (ep.x + rx, ep.y + 0.9 * s),
+                            3.2 * s,
+                            rim_white,
+                            body_mask,
+                        );
+                    }
                     stroke_quad_masked(
                         pixmap,
-                        (ep.x - rx * 1.05, ep.y + 1.1 * s),
-                        (ep.x, ep.y - 3.0 * s),
-                        (ep.x + rx * 1.05, ep.y + 1.1 * s),
-                        2.05 * s,
-                        cheek_spot_col,
-                        None,
+                        (ep.x - rx, ep.y + 0.9 * s),
+                        (ep.x, ep.y - 2.4 * s),
+                        (ep.x + rx, ep.y + 0.9 * s),
+                        1.90 * s,
+                        eye_dark,
+                        body_mask,
                     );
                 }
             }
@@ -1442,7 +1754,7 @@ fn draw_sparrow_fx(
     if pose.fx_wing_arcs > 0.05 {
         let a = pose.fx_wing_arcs;
         let white = rgba_clamped(0.98, 0.98, 0.97, a * 0.85);
-        let ink = rgba_clamped(0.32, 0.22, 0.16, a * 0.72);
+        let ink = rgba_clamped(0.18, 0.16, 0.15, a * 0.78);
         for wing in &pose.wings {
             let sh = proj(wing.shoulder);
             let tp = proj(wing.tip);
@@ -1455,7 +1767,6 @@ fn draw_sparrow_fx(
 
             let base_x = tp.x + ux * 6.5 * s;
             let base_y = tp.y + uy * 4.5 * s + dir_y * 4.0 * s;
-            // Skip arcs if perspective foreshortening places them over the head/torso!
             if (base_x - head_p.x).hypot(base_y - head_p.y) < 26.0 * s
                 || (base_x - center_p.x).hypot(base_y - center_p.y) < 28.0 * s
             {
@@ -1469,8 +1780,8 @@ fn draw_sparrow_fx(
                 let p0 = (cx - span, cy - dir_y * 2.2 * s);
                 let p1 = (cx, cy + dir_y * 1.8 * s);
                 let p2 = (cx + span, cy - dir_y * 2.2 * s);
-                stroke_quad_masked(pixmap, p0, p1, p2, 2.5 * s, white, None);
-                stroke_quad_masked(pixmap, p0, p1, p2, 1.20 * s, ink, None);
+                stroke_quad_masked(pixmap, p0, p1, p2, 2.6 * s, white, None);
+                stroke_quad_masked(pixmap, p0, p1, p2, 1.30 * s, ink, None);
             }
         }
     }
@@ -1483,7 +1794,6 @@ fn draw_sparrow_fx(
         let gold = rgba_clamped(0.95, 0.74, 0.24, a);
         let crumb = rgba_clamped(0.68, 0.45, 0.25, a);
 
-        // 4 crisp comic radial tap lines
         for i in 0..4 {
             let ang = -PI * 0.88 + (i as f32 / 3.0) * PI * 0.76 + (seed * 0.3).sin() * 0.12;
             let r0 = (4.0 + (1.0 - a) * 6.5) * s;
@@ -1495,7 +1805,6 @@ fn draw_sparrow_fx(
             stroke_line_masked(pixmap, x0, y0, x1, y1, 2.6 * s, white, None);
             stroke_line_masked(pixmap, x0, y0, x1, y1, 1.55 * s, gold, None);
         }
-        // 3 bouncing tiny seed crumbs
         for i in 0..3 {
             let t = 1.0 - a;
             let ang = -PI * 0.75 + i as f32 * 0.65 + seed;
@@ -1511,18 +1820,21 @@ fn draw_sparrow_fx(
     if pose.fx_roll_lines > 0.08 {
         let a = pose.fx_roll_lines;
         let white = rgba_clamped(0.98, 0.98, 0.96, a * 0.85);
-        let ink = rgba_clamped(0.28, 0.18, 0.13, a * 0.75);
-        let base_r = 36.2 * s;
+        let ink = rgba_clamped(0.16, 0.15, 0.14, a * 0.80);
+        let base_r = 37.5 * s;
         for k in 0..2 {
             let start_ang = pose.fx_phase * 9.0 * pose.fx_roll_dir + k as f32 * PI;
             let mid_ang = start_ang + 0.55 * pose.fx_roll_dir;
             let end_ang = start_ang + 1.10 * pose.fx_roll_dir;
             let r = base_r + k as f32 * 3.2 * s;
             let p0 = (center_p.x + start_ang.cos() * r, center_p.y + start_ang.sin() * r);
-            let p1 = (center_p.x + mid_ang.cos() * (r + 3.0 * s), center_p.y + mid_ang.sin() * (r + 3.0 * s));
+            let p1 = (
+                center_p.x + mid_ang.cos() * (r + 3.0 * s),
+                center_p.y + mid_ang.sin() * (r + 3.0 * s),
+            );
             let p2 = (center_p.x + end_ang.cos() * r, center_p.y + end_ang.sin() * r);
             stroke_quad_masked(pixmap, p0, p1, p2, 3.0 * s, white, None);
-            stroke_quad_masked(pixmap, p0, p1, p2, 1.55 * s, ink, None);
+            stroke_quad_masked(pixmap, p0, p1, p2, 1.65 * s, ink, None);
         }
     }
 
@@ -1538,7 +1850,7 @@ fn draw_sparrow_fx(
             let zy = head_p.y - (22.0 + cycle * 26.0) * s;
             let sz = (3.4 + cycle * 2.8) * s;
             let white = rgba_clamped(0.98, 0.98, 0.97, env * 0.92);
-            let ink = rgba_clamped(0.28, 0.22, 0.20, env * 0.88);
+            let ink = rgba_clamped(0.16, 0.15, 0.14, env * 0.90);
             draw_letter_z(pixmap, zx, zy, sz, 2.7 * s, white);
             draw_letter_z(pixmap, zx, zy, sz, 1.45 * s, ink);
         }
@@ -1594,21 +1906,20 @@ fn draw_chirp_bubble(
     let bry = (if loud { 11.0 } else { 9.5 }) * s;
 
     let white = rgba_clamped(0.99, 0.98, 0.96, a);
-    let ink = rgba_clamped(0.22, 0.14, 0.10, a);
+    let ink = rgba_clamped(0.14, 0.13, 0.12, a);
     let note_gold = rgba_clamped(0.90, 0.62, 0.18, a);
 
     // Bubble trail dots
     fill_circle(pixmap, head_p.x + 8.0 * s, head_p.y - 21.0 * s, 2.0 * s, white);
-    stroke_ellipse_rot(pixmap, head_p.x + 8.0 * s, head_p.y - 21.0 * s, 2.0 * s, 2.0 * s, 0.0, 1.2 * s, ink);
+    stroke_ellipse_rot(pixmap, head_p.x + 8.0 * s, head_p.y - 21.0 * s, 2.0 * s, 2.0 * s, 0.0, 1.25 * s, ink);
     fill_circle(pixmap, head_p.x + 12.5 * s, head_p.y - 26.5 * s, 2.8 * s, white);
-    stroke_ellipse_rot(pixmap, head_p.x + 12.5 * s, head_p.y - 26.5 * s, 2.8 * s, 2.8 * s, 0.0, 1.25 * s, ink);
+    stroke_ellipse_rot(pixmap, head_p.x + 12.5 * s, head_p.y - 26.5 * s, 2.8 * s, 2.8 * s, 0.0, 1.30 * s, ink);
 
     // Main speech pill
     fill_ellipse_rot(pixmap, bx, by, brx, bry, -0.04, white, None);
-    stroke_ellipse_rot(pixmap, bx, by, brx, bry, -0.04, 1.55 * s, ink);
+    stroke_ellipse_rot(pixmap, bx, by, brx, bry, -0.04, 1.65 * s, ink);
 
     if loud {
-        // Draw crisp vector `CHIRP!` + tiny musical note
         let w = 1.45 * s;
         let hh = 3.9 * s;
         let top = by - hh;
@@ -1640,7 +1951,6 @@ fn draw_chirp_bubble(
         stroke_line_masked(pixmap, x, top, x, bot - 2.2 * s, w, note_gold, None);
         fill_circle(pixmap, x, bot - 0.3 * s, 0.9 * s, note_gold);
     } else {
-        // Cute musical eighth note `♪`
         let nx = bx - 1.5 * s;
         let ny = by + 2.8 * s;
         fill_ellipse_rot(pixmap, nx, ny, 2.7 * s, 2.0 * s, -0.35, note_gold, None);
@@ -1678,16 +1988,14 @@ fn draw_sparrow_bones(pixmap: &mut Pixmap, pose: &SparrowPose, origin: Vec2, s: 
     let hp = proj(pose.head_pos);
     let bp = proj(pose.beak_upper_tip);
     let tm = proj(pose.tail_mid);
-    let tt = proj(pose.tail_tips[1]);
+    let tt = proj(pose.tail_tips[0].lerp(pose.tail_tips[2], 0.5));
 
-    // Spine + head + beak + tail
     stroke_line_masked(pixmap, rp.x, rp.y, cp.x, cp.y, bw, c_yellow, None);
     stroke_line_masked(pixmap, cp.x, cp.y, hp.x, hp.y, bw, c_yellow, None);
     stroke_line_masked(pixmap, hp.x, hp.y, bp.x, bp.y, bw, c_green, None);
     stroke_line_masked(pixmap, rp.x, rp.y, tm.x, tm.y, bw, c_purple, None);
     stroke_line_masked(pixmap, tm.x, tm.y, tt.x, tt.y, bw, c_purple, None);
 
-    // Wings
     for wing in &pose.wings {
         let sh = proj(wing.shoulder);
         let el = proj(wing.elbow);
@@ -1699,7 +2007,6 @@ fn draw_sparrow_bones(pixmap: &mut Pixmap, pose: &SparrowPose, origin: Vec2, s: 
         dot(pixmap, tp, c_cyan);
     }
 
-    // Legs
     for foot in &pose.feet {
         if foot.visibility > 0.05 {
             let hip = proj(foot.hip);
@@ -1720,8 +2027,13 @@ fn draw_sparrow_bones(pixmap: &mut Pixmap, pose: &SparrowPose, origin: Vec2, s: 
     dot(pixmap, tt, c_purple);
 }
 
-/// Renders the warm chestnut-cream die-cut sticker cursor indicator dot matching the Round Sparrow.
+/// Renders the default `TreeSparrow` die-cut sticker cursor indicator dot (kept for compatibility).
 pub fn render_sparrow_cursor_dot(size: u32) -> Pixmap {
+    render_sparrow_cursor_dot_variant(size, SparrowVariant::TreeSparrow)
+}
+
+/// Renders a miniature "球球啾" die-cut sticker cursor indicator dot matching the active `SparrowVariant`.
+pub fn render_sparrow_cursor_dot_variant(size: u32, variant: SparrowVariant) -> Pixmap {
     let mut pm = Pixmap::new(size, size).unwrap();
     pm.fill(Color::TRANSPARENT);
     let c = size as f32 * 0.5;
@@ -1745,35 +2057,59 @@ pub fn render_sparrow_cursor_dot(size: u32) -> Pixmap {
         );
     }
 
-    let r_core = 4.1 * s;
-    let r_border = r_core + 1.55 * s;
+    let (base_col, cap_col, accent_col) = match variant {
+        SparrowVariant::TreeSparrow => (c8(237, 215, 190, 255), c8(139, 86, 56, 255), c8(40, 36, 34, 255)),
+        SparrowVariant::LongTailedTit => (c8(250, 251, 253, 255), c8(250, 251, 253, 255), c8(30, 28, 30, 255)),
+        SparrowVariant::BlackThroatedTit => (c8(250, 241, 237, 255), c8(200, 90, 50, 255), c8(32, 30, 31, 255)),
+        SparrowVariant::AzureTit => (c8(247, 250, 253, 255), c8(247, 250, 253, 255), c8(86, 118, 156, 255)),
+        SparrowVariant::RedWhiskeredBulbul => (c8(245, 229, 218, 255), c8(40, 35, 32, 255), c8(217, 56, 50, 255)),
+        SparrowVariant::BarnSwallow => (c8(250, 251, 253, 255), c8(38, 59, 94, 255), c8(217, 90, 43, 255)),
+        SparrowVariant::GreatTit => (c8(250, 240, 166, 255), c8(34, 37, 42, 255), c8(34, 37, 42, 255)),
+        SparrowVariant::LongTailedShrike => (c8(250, 243, 236, 255), c8(166, 176, 186, 255), c8(214, 128, 82, 255)),
+    };
+
+    let r_core = 4.2 * s;
+    let r_border = r_core + 1.65 * s;
     fill_circle(&mut pm, c, c, r_border, c8(248, 248, 245, 255));
-    fill_circle(&mut pm, c, c, r_core, c8(245, 239, 228, 255));
+    fill_circle(&mut pm, c, c, r_core, base_col);
 
     if let Some(core_path) = PathBuilder::from_circle(c, c, r_core) {
         if let Some(mut mask) = Mask::new(pm.width(), pm.height()) {
             mask.fill_path(&core_path, FillRule::Winding, true, Transform::identity());
-            // Warm chestnut sparrow cap on top half
-            fill_ellipse_rot(
-                &mut pm,
-                c,
-                c - 2.3 * s,
-                4.6 * s,
-                2.9 * s,
-                0.0,
-                c8(125, 75, 48, 255),
-                Some(&mask),
-            );
-            // Iconic tiny chocolate cheek dot + golden beak glint
-            fill_circle(&mut pm, c - 1.5 * s, c + 1.0 * s, 0.95 * s, c8(42, 30, 26, 255));
-            fill_circle(&mut pm, c + 1.6 * s, c + 0.7 * s, 0.90 * s, c8(232, 168, 56, 255));
+            fill_ellipse_rot(&mut pm, c, c - 2.3 * s, 4.8 * s, 2.9 * s, 0.0, cap_col, Some(&mask));
+            match variant {
+                SparrowVariant::GreatTit => {
+                    // Iconic vertical black necktie stripe!
+                    stroke_line_masked(&mut pm, c, c - 0.5 * s, c, c + 4.4 * s, 1.55 * s, accent_col, Some(&mask));
+                }
+                SparrowVariant::AzureTit => {
+                    // Delicate blue eye stripe across middle
+                    stroke_line_masked(&mut pm, c - 4.4 * s, c - 0.5 * s, c + 4.4 * s, c - 0.5 * s, 1.35 * s, accent_col, Some(&mask));
+                }
+                SparrowVariant::RedWhiskeredBulbul => {
+                    // Tiny crimson ear spot!
+                    fill_circle(&mut pm, c + 1.5 * s, c + 0.2 * s, 1.05 * s, accent_col);
+                }
+                SparrowVariant::BarnSwallow => {
+                    // Vibrant rust throat patch
+                    fill_ellipse_rot(&mut pm, c, c + 0.2 * s, 2.5 * s, 1.4 * s, 0.0, accent_col, Some(&mask));
+                }
+                SparrowVariant::LongTailedTit => {
+                    // Ultra-minimal twin tiny dark eyes
+                    fill_circle(&mut pm, c - 1.3 * s, c - 0.4 * s, 0.72 * s, accent_col);
+                    fill_circle(&mut pm, c + 1.3 * s, c - 0.4 * s, 0.72 * s, accent_col);
+                }
+                _ => {
+                    fill_ellipse_rot(&mut pm, c, c - 0.3 * s, 4.4 * s, 1.2 * s, 0.0, accent_col, Some(&mask));
+                }
+            }
         }
-        // Crisp dark ink ring so the cream dot pops cleanly on pure white desktops
+        // Bold dark comic ring matching the "球球啾" style
         let mut ink = Paint::default();
-        ink.set_color(c8(54, 34, 24, 255));
+        ink.set_color(outline_ink());
         ink.anti_alias = true;
         let st = Stroke {
-            width: 0.95 * s,
+            width: 1.15 * s,
             ..Stroke::default()
         };
         pm.stroke_path(&core_path, &ink, &st, Transform::identity(), None);

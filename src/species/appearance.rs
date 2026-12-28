@@ -1,36 +1,52 @@
-/// Selectable eye rendering styles shared across species & coat presets.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum EyeStyle {
-    /// Default tall oval sticker eye (classic ring on Black, pupil on colored coats).
-    Oval,
-    /// Round hollow ring eye (`○ ○`) inspired by classic minimalist round eyes.
-    RoundRing,
-    /// Plump round solid bean eye (`● ●`) with a subtle crisp glossy highlight dot.
-    SolidDot,
+/// Eye shape parameter: vertical elliptic/oval vs round circle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum EyeShape {
+    #[default]
+    Elliptic,
+    Circle,
 }
 
-impl Default for EyeStyle {
-    fn default() -> Self {
-        Self::Oval
-    }
+/// Eye fill parameter: hollow colored ring vs solid filled eye.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum EyeFill {
+    #[default]
+    Hollow,
+    Filled,
 }
 
-/// Editable color channels in the Appearance customizer.
+/// Selectable eye rendering style composed of two independent parameters (`shape` × `fill`),
+/// offering 4 freely combinable styles (`Hollow/Filled` × `Elliptic/Circle`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct EyeStyle {
+    pub shape: EyeShape,
+    pub fill: EyeFill,
+}
+
+impl EyeStyle {
+    pub const HOLLOW_OVAL: Self = Self { shape: EyeShape::Elliptic, fill: EyeFill::Hollow };
+    pub const FILLED_OVAL: Self = Self { shape: EyeShape::Elliptic, fill: EyeFill::Filled };
+    pub const HOLLOW_CIRCLE: Self = Self { shape: EyeShape::Circle, fill: EyeFill::Hollow };
+    pub const FILLED_CIRCLE: Self = Self { shape: EyeShape::Circle, fill: EyeFill::Filled };
+}
+
+/// Editable color channels in the Appearance customizer (including independent Left & Right eyes!).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ColorSlot {
     Fur,
     Stripe,
     Bib,
-    Eye,
+    EyeL,
+    EyeR,
 }
 
-/// Optional RGB overrides for fur, markings/stripes, chest bib, and eyes.
+/// Optional RGB overrides for fur, markings/stripes, chest bib, and independent left/right eyes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CustomColors {
     pub fur: Option<[u8; 3]>,
     pub stripe: Option<[u8; 3]>,
     pub bib: Option<[u8; 3]>,
-    pub eye: Option<[u8; 3]>,
+    pub eye_l: Option<[u8; 3]>,
+    pub eye_r: Option<[u8; 3]>,
 }
 
 impl CustomColors {
@@ -39,7 +55,8 @@ impl CustomColors {
             ColorSlot::Fur => self.fur,
             ColorSlot::Stripe => self.stripe,
             ColorSlot::Bib => self.bib,
-            ColorSlot::Eye => self.eye,
+            ColorSlot::EyeL => self.eye_l,
+            ColorSlot::EyeR => self.eye_r,
         }
     }
 
@@ -48,12 +65,17 @@ impl CustomColors {
             ColorSlot::Fur => self.fur = rgb,
             ColorSlot::Stripe => self.stripe = rgb,
             ColorSlot::Bib => self.bib = rgb,
-            ColorSlot::Eye => self.eye = rgb,
+            ColorSlot::EyeL => self.eye_l = rgb,
+            ColorSlot::EyeR => self.eye_r = rgb,
         }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.fur.is_none() && self.stripe.is_none() && self.bib.is_none() && self.eye.is_none()
+        self.fur.is_none()
+            && self.stripe.is_none()
+            && self.bib.is_none()
+            && self.eye_l.is_none()
+            && self.eye_r.is_none()
     }
 }
 

@@ -5,7 +5,10 @@ use tiny_skia::{Color, Paint, Pixmap, PixmapPaint, Rect, Transform};
 use crate::math::Vec2;
 use crate::species::{CompanionSpecies, PawSide, SpeciesKind};
 
-use super::{render_shark, SharkController, SharkState, SHARK_SCALE_DEFAULT};
+use super::{
+    render_shark, render_shark_cursor_dot, render_shark_cursor_dot_for_variant, SharkController,
+    SharkState, SharkVariant, ALL_SHARK_VARIANTS, SHARK_SCALE_DEFAULT,
+};
 
 const SIZE: u32 = 320;
 
@@ -143,7 +146,7 @@ fn shark_behaviors_swave_bite_barrel_roll_and_dorsal_idle() {
         "Barrel roll failed to finish cleanly"
     );
 
-    // 4. Idle -> Dorsal-fin circling cruise & low-power sleeping flag
+    // 4. Idle -> Dorsal-fin circling cruise at silky 60 FPS (never throttled to 20 FPS sleep!) + movement ripples
     let mut idle = SharkController::new(start);
     idle.pos = start;
     idle.cursor = start.add(Vec2::new(40.0, 0.0));
@@ -153,13 +156,81 @@ fn shark_behaviors_swave_bite_barrel_roll_and_dorsal_idle() {
         "Expected DorsalCruise when idle, got {:?}",
         idle.state
     );
-    assert!(idle.is_sleeping(), "Expected low-power is_sleeping() in settled DorsalCruise");
+    assert!(
+        !idle.is_sleeping(),
+        "Shark DorsalCruise must stay at 60 FPS (is_sleeping == false) so ripples never lag!"
+    );
     let ip0 = idle.evaluate_pose();
     assert!(ip0.submerge > 0.85, "Expected submerged dorsal cruise pose, got {:.2}", ip0.submerge);
+    assert!(!ip0.ripples.is_empty(), "Expected movement-triggered water ripples during DorsalCruise");
     step(&mut idle, 0.6);
     let ip1 = idle.evaluate_pose();
     let orbit_move = ip1.spine[3].sub(ip0.spine[3]).len();
     assert!(orbit_move > 1.5, "Expected shark to cruise in a circle during DorsalCruise");
+}
+
+#[test]
+fn shark_all_variants_render_and_cursor_dots() {
+    let start = Vec2::new(500.0, 500.0);
+    assert_eq!(ALL_SHARK_VARIANTS.len(), 4);
+    assert_eq!(SharkVariant::default(), SharkVariant::Classic);
+
+    let mut rendered: Vec<Vec<u8>> = Vec::with_capacity(4);
+    for &variant in &ALL_SHARK_VARIANTS {
+        let mut c = SharkController::new(start);
+        c.set_variant(variant);
+        assert_eq!(c.variant, variant);
+        c.pos = start;
+        c.yaw = 0.85;
+        c.cursor = start.add(Vec2::new(40.0, 35.0));
+        c.swim_phase = 0.8;
+        c.speed_norm = 0.35;
+
+        let pose = c.evaluate_pose();
+        assert_eq!(pose.variant, variant);
+        if variant == SharkVariant::Hammerhead {
+            assert!(pose.hammer.is_some(), "Hammerhead pose must include cephalofoil");
+            assert!(!pose.head_caps.is_empty(), "Hammerhead must include head_caps for SDF & shadow");
+        }
+        if variant == SharkVariant::WhaleShark {
+            assert!(!pose.head_caps.is_empty(), "WhaleShark must include broad snout head_caps");
+        }
+
+        let tile = render_tile(&c);
+        rendered.push(tile.data().to_vec());
+
+        // Cursor dot per variant
+        let dot = render_shark_cursor_dot_for_variant(24, variant);
+        let dot_opaque = dot.data().chunks_exact(4).filter(|p| p[3] > 200).count();
+        assert!(dot_opaque > 30, "Cursor dot for {variant:?} drew too few pixels: {dot_opaque}");
+
+        // CompanionSpecies::render_cursor_dot delegates to self.variant
+        let trait_dot = CompanionSpecies::render_cursor_dot(&c, 24);
+        assert_eq!(dot.data(), trait_dot.data());
+    }
+
+    // Backward-compatible render_shark_cursor_dot matches Classic
+    assert_eq!(
+        render_shark_cursor_dot(24).data(),
+        render_shark_cursor_dot_for_variant(24, SharkVariant::Classic).data()
+    );
+
+    // Every pair of variants must produce unmistakably distinct pixels
+    for i in 0..rendered.len() {
+        for j in (i + 1)..rendered.len() {
+            let diff_px = rendered[i]
+                .chunks_exact(4)
+                .zip(rendered[j].chunks_exact(4))
+                .filter(|(a, b)| a != b)
+                .count();
+            assert!(
+                diff_px > 400,
+                "Variants {:?} and {:?} look too similar (only {diff_px} differing pixels)",
+                ALL_SHARK_VARIANTS[i],
+                ALL_SHARK_VARIANTS[j]
+            );
+        }
+    }
 }
 
 #[test]
@@ -261,13 +332,13 @@ fn generate_shark_snapshot_02_actions() {
                 };
             }
             3 => {
-                // Barrel roll 90° (belly rotated toward camera: roll = -PI/2 -> turns = -0.25)
+                // Side-profile open-mouth bite chomp (verifies crisp tucked jaw & teeth in side view!)
                 c.yaw = 0.0;
                 c.cursor = start.add(Vec2::new(55.0, 0.0));
-                c.state = SharkState::BarrelRoll {
-                    turns: -0.25,
-                    target_turns: -1.0,
-                    speed: -1.8,
+                c.state = SharkState::Bite {
+                    timer: 0.24,
+                    duration: 0.54,
+                    side: PawSide::Right,
                 };
             }
             4 => {
@@ -311,7 +382,7 @@ fn generate_shark_snapshot_02_actions() {
 #[test]
 fn generate_shark_snapshot_03_light_dark() {
     let start = Vec2::new(500.0, 500.0);
-    // Pure white top half + dark charcoal bottom half (4 poses each)
+    // Pure white top half + dark charcoal bottom half across ALL 4 shark variants!
     let panel_w = 240_i32;
     let half_h = 280_u32;
     let mut sheet = Pixmap::new((panel_w * 4) as u32, half_h * 2).unwrap();
@@ -322,49 +393,15 @@ fn generate_shark_snapshot_03_light_dark() {
         sheet.fill_rect(dark_rect, &dp, Transform::identity(), None);
     }
 
-    for idx in 0..4 {
+    for (idx, &variant) in ALL_SHARK_VARIANTS.iter().enumerate() {
         let mut c = SharkController::new(start);
+        c.set_variant(variant);
         c.scale = SHARK_SCALE_DEFAULT;
         c.pos = start;
-
-        match idx {
-            0 => {
-                // 3/4 front swimming
-                c.yaw = 0.85;
-                c.cursor = start.add(Vec2::new(0.85_f32.cos() * 48.0, 0.85_f32.sin() * 48.0));
-                c.speed_norm = 0.65;
-                c.swim_phase = 1.1;
-            }
-            1 => {
-                // Playful open-mouth bite chomp (side-3/4 angle)
-                c.yaw = 0.55;
-                c.cursor = start.add(Vec2::new(0.55_f32.cos() * 48.0, 0.55_f32.sin() * 48.0));
-                c.state = SharkState::Bite {
-                    timer: 0.24,
-                    duration: 0.54,
-                    side: PawSide::Left,
-                };
-            }
-            2 => {
-                // Barrel roll 180° belly-up (proves 100%-opaque creamy belly + crisp dark ink on pure white!)
-                c.yaw = 0.08;
-                c.cursor = start.add(Vec2::new(50.0, 4.0));
-                c.state = SharkState::BarrelRoll {
-                    turns: 0.50,
-                    target_turns: 1.0,
-                    speed: 1.8,
-                };
-            }
-            3 => {
-                // Dorsal fin circling over water ripples
-                c.yaw = 0.20;
-                c.cursor = start.add(Vec2::new(40.0, 0.0));
-                step(&mut c, 4.8);
-                c.yaw = 0.15;
-                c.cruise_angle = 0.15 - PI * 0.5;
-            }
-            _ => {}
-        }
+        c.yaw = 0.72;
+        c.cursor = start.add(Vec2::new(0.72_f32.cos() * 48.0, 0.72_f32.sin() * 48.0));
+        c.speed_norm = 0.55;
+        c.swim_phase = 1.05;
 
         let tile = render_tile(&c);
         let x_off = idx as i32 * panel_w - (SIZE as i32 - panel_w) / 2;
@@ -389,5 +426,51 @@ fn generate_shark_snapshot_03_light_dark() {
 
     sheet
         .save_png(out_dir().join("shark_03_light_dark.png"))
+        .unwrap();
+}
+
+#[test]
+fn generate_shark_snapshot_04_variants() {
+    let start = Vec2::new(500.0, 500.0);
+    // 8-panel showcase (4 columns x 2 rows):
+    // Columns: Classic, Hammerhead, WhaleShark, Orca
+    // Top row: 3/4 front view; Bottom row: crisp side view
+    let panel_w = 240_i32;
+    let row_h = 280_u32;
+    let mut sheet = Pixmap::new((panel_w * 4) as u32, row_h * 2).unwrap();
+    sheet.fill(Color::from_rgba8(236, 240, 246, 255));
+
+    let views: [(f32, f32); 2] = [
+        (0.92, 0.95), // 3/4 front view
+        (0.00, 0.85), // clean side-right profile
+    ];
+
+    for (row, &(yaw, swim_phase)) in views.iter().enumerate() {
+        for (col, &variant) in ALL_SHARK_VARIANTS.iter().enumerate() {
+            let mut c = SharkController::new(start);
+            c.set_variant(variant);
+            c.scale = SHARK_SCALE_DEFAULT;
+            c.pos = start;
+            c.yaw = yaw;
+            c.cursor = start.add(Vec2::new(yaw.cos() * 48.0, yaw.sin() * 48.0));
+            c.speed_norm = 0.30;
+            c.swim_phase = swim_phase;
+
+            let tile = render_tile(&c);
+            let x_off = col as i32 * panel_w - (SIZE as i32 - panel_w) / 2;
+            let y_off = row as i32 * row_h as i32 - 24;
+            sheet.draw_pixmap(
+                x_off,
+                y_off,
+                tile.as_ref(),
+                &PixmapPaint::default(),
+                Transform::identity(),
+                None,
+            );
+        }
+    }
+
+    sheet
+        .save_png(out_dir().join("shark_04_variants.png"))
         .unwrap();
 }

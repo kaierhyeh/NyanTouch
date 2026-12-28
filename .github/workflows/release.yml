@@ -1,0 +1,81 @@
+name: Build & Release (Windows + macOS Universal)
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+env:
+  RUSTUP_TOOLCHAIN: stable
+
+jobs:
+  build-macos:
+    name: macOS Universal (.dmg)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (Apple Silicon + Intel)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Run Rust test suite on macOS
+        run: cargo test --release
+
+      - name: Build Universal .app & .dmg
+        run: |
+          chmod +x scripts/package_macos.sh
+          ./scripts/package_macos.sh
+
+      - name: Upload macOS DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NyanTouch-macOS-Universal
+          path: target/macos-dist/NyanTouch-macOS-Universal.dmg
+
+  build-windows:
+    name: Windows x64 (.exe)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (Windows x64)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run Rust test suite on Windows
+        run: cargo test --release
+
+      - name: Build Windows release binary
+        run: |
+          cargo build --release
+          Copy-Item target\release\NyanTouch.exe NyanTouch-Windows-x64.exe
+
+      - name: Upload Windows EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NyanTouch-Windows-x64
+          path: NyanTouch-Windows-x64.exe
+
+  publish-release:
+    name: Attach Artifacts to GitHub Release
+    needs: [build-macos, build-windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-files
+          merge-multiple: true
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release-files/NyanTouch-macOS-Universal.dmg
+            release-files/NyanTouch-Windows-x64.exe

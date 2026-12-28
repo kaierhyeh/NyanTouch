@@ -5,7 +5,10 @@ use tiny_skia::{Color, Paint, Pixmap, PixmapPaint, Transform};
 use crate::math::Vec2;
 use crate::species::{CompanionSpecies, PawSide, SoundCue, SpeciesKind};
 
-use super::{render_sparrow, SparrowController, SparrowState, SCALE_DEFAULT};
+use super::{
+    render_sparrow, render_sparrow_cursor_dot, render_sparrow_cursor_dot_variant,
+    SparrowController, SparrowState, SparrowVariant, ALL_SPARROW_VARIANTS, SCALE_DEFAULT,
+};
 
 const SIZE: u32 = 320;
 
@@ -31,6 +34,15 @@ fn render_tile(ctrl: &SparrowController) -> Pixmap {
 
 fn count_opaque(pm: &Pixmap) -> usize {
     pm.data().chunks_exact(4).filter(|p| p[3] > 200).count()
+}
+
+fn pixel_checksum(pm: &Pixmap) -> u64 {
+    let mut h = 1469598103934665603_u64;
+    for &b in pm.data() {
+        h ^= b as u64;
+        h = h.wrapping_mul(1099511628211);
+    }
+    h
 }
 
 #[test]
@@ -192,22 +204,63 @@ fn sparrow_trait_object_safety_and_behaviors() {
 }
 
 #[test]
+fn sparrow_all_eight_variants_render_distinctly() {
+    assert_eq!(ALL_SPARROW_VARIANTS.len(), 8);
+    assert_eq!(SparrowVariant::default(), SparrowVariant::TreeSparrow);
+    let default_dot = render_sparrow_cursor_dot(24);
+    assert!(default_dot.data().chunks_exact(4).filter(|p| p[3] > 0).count() > 40);
+
+    let start = Vec2::new(500.0, 500.0);
+    let mut hashes = Vec::with_capacity(8);
+
+    for &variant in &ALL_SPARROW_VARIANTS {
+        let mut c = SparrowController::new(start);
+        c.set_variant(variant);
+        assert_eq!(c.variant, variant);
+        c.set_facing(2.28);
+        step(&mut c, 0.20);
+
+        let pose = c.evaluate_pose();
+        assert_eq!(pose.variant, variant);
+
+        let tile = render_tile(&c);
+        let solid = count_opaque(&tile);
+        assert!(
+            solid > 3500,
+            "Variant {variant:?} drew too few opaque pixels: {solid}"
+        );
+        let hash = pixel_checksum(&tile);
+        assert!(
+            !hashes.contains(&hash),
+            "Variant {variant:?} rendered identically to another variant!"
+        );
+        hashes.push(hash);
+
+        let dot = render_sparrow_cursor_dot_variant(24, variant);
+        assert!(
+            dot.data().chunks_exact(4).filter(|p| p[3] > 0).count() > 40,
+            "Cursor dot for {variant:?} drew too few pixels"
+        );
+    }
+}
+
+#[test]
 fn generate_sparrow_snapshots() {
     let start = Vec2::new(500.0, 500.0);
 
     // -------------------------------------------------------------------------
-    // Snapshot 1: sparrow_01_multi_angle.png (6-panel strip)
-    // Front, 3/4 front, side right, side left, 3/4 back (perky tail), perched idle
+    // Snapshot 1: sparrow_01_multi_angle.png (6-panel strip of TreeSparrow)
+    // Front, 3/4 front-right, side right, side left, 3/4 back (zero clipped eyes!), perched 3/4 left
     // -------------------------------------------------------------------------
     let mut s1 = Pixmap::new(1260, 290).unwrap();
     s1.fill(Color::from_rgba8(236, 240, 246, 255));
     let angles: [f32; 6] = [
-        PI * 0.5,   // Front
-        0.72,       // 3/4 Front
-        0.0,        // Side Right
-        PI,         // Side Left
-        -2.38,      // 3/4 Back (perky tail, zero clipped eyes!)
-        2.32,       // Perched Idle 3/4 Left-Front
+        PI * 0.5, // Front
+        0.78,     // 3/4 Front-Right
+        0.0,      // Side Right
+        PI,       // Side Left
+        -2.36,    // 3/4 Back (perky tail, zero clipped eyes!)
+        2.28,     // Perched Idle 3/4 Front-Left (reference angle!)
     ];
     for (idx, &yaw) in angles.iter().enumerate() {
         let mut c = SparrowController::new(start);
@@ -215,7 +268,7 @@ fn generate_sparrow_snapshots() {
         c.set_facing(yaw);
         step(&mut c, 0.25);
         let tile = render_tile(&c);
-        assert!(count_opaque(&tile) > 2200, "Multi-angle panel {idx} too sparse");
+        assert!(count_opaque(&tile) > 2500, "Multi-angle panel {idx} too sparse");
         s1.draw_pixmap(
             (idx as i32) * 206 - 48,
             -28,
@@ -240,18 +293,16 @@ fn generate_sparrow_snapshots() {
     let mut s2 = Pixmap::new(1260, 290).unwrap();
     s2.fill(Color::from_rgba8(236, 240, 246, 255));
 
-    // Panel 0: Mid-air both-feet hop apex
     let tile_hop = {
         let mut c = SparrowController::new(start);
         c.scale = SCALE_DEFAULT;
         c.set_facing(0.28);
         c.state = SparrowState::Hop;
         c.hop_blend = 1.0;
-        c.hop_phase = 0.46; // Peak airborne arc with tucked feet
+        c.hop_phase = 0.46;
         render_tile(&c)
     };
 
-    // Panel 1: Fast wing-flap UPSTROKE
     let tile_flap_up = {
         let mut c = SparrowController::new(start);
         c.scale = SCALE_DEFAULT;
@@ -259,11 +310,10 @@ fn generate_sparrow_snapshots() {
         c.state = SparrowState::FlapGlide;
         c.flap_blend = 1.0;
         c.hover_height = 16.5;
-        c.flap_phase = 0.25; // sin(PI/2) = +1.0 -> full upstroke!
+        c.flap_phase = 0.25;
         render_tile(&c)
     };
 
-    // Panel 2: Fast wing-flap DOWNSTROKE
     let tile_flap_down = {
         let mut c = SparrowController::new(start);
         c.scale = SCALE_DEFAULT;
@@ -271,11 +321,10 @@ fn generate_sparrow_snapshots() {
         c.state = SparrowState::FlapGlide;
         c.flap_blend = 1.0;
         c.hover_height = 16.5;
-        c.flap_phase = 0.75; // sin(3*PI/2) = -1.0 -> full downstroke!
+        c.flap_phase = 0.75;
         render_tile(&c)
     };
 
-    // Panel 3: Head-tilt rapid ground peck with comic tap/crumb sparks
     let tile_peck = {
         let mut c = SparrowController::new(start);
         c.scale = SCALE_DEFAULT;
@@ -285,7 +334,6 @@ fn generate_sparrow_snapshots() {
         render_tile(&c)
     };
 
-    // Panel 4: Whole-ball rolling tumble
     let tile_roll = {
         let mut c = SparrowController::new(start);
         c.scale = SCALE_DEFAULT;
@@ -295,11 +343,10 @@ fn generate_sparrow_snapshots() {
         render_tile(&c)
     };
 
-    // Panel 5: Ultra-round mochi puff-ball sleep
     let tile_sleep = {
         let mut c = SparrowController::new(start);
         c.scale = SCALE_DEFAULT;
-        c.set_facing(0.72);
+        c.set_facing(0.76);
         step(&mut c, 5.4);
         assert!(c.is_sleeping());
         render_tile(&c)
@@ -316,7 +363,7 @@ fn generate_sparrow_snapshots() {
     .iter()
     .enumerate()
     {
-        assert!(count_opaque(tile) > 2200, "Action panel {idx} too sparse");
+        assert!(count_opaque(tile) > 2500, "Action panel {idx} too sparse");
         s2.draw_pixmap(
             (idx as i32) * 206 - 48,
             -26,
@@ -331,7 +378,8 @@ fn generate_sparrow_snapshots() {
 
     // -------------------------------------------------------------------------
     // Snapshot 3: sparrow_03_light_dark.png
-    // Pure white top half + dark charcoal bottom half (4 poses each)
+    // Pure white top half + dark charcoal bottom half across 4 distinct variants:
+    // TreeSparrow, LongTailedTit, RedWhiskeredBulbul, GreatTit!
     // -------------------------------------------------------------------------
     let mut s3 = Pixmap::new(920, 520).unwrap();
     s3.fill(Color::from_rgba8(255, 255, 255, 255));
@@ -341,50 +389,81 @@ fn generate_sparrow_snapshots() {
         s3.fill_rect(dark_rect, &dp, Transform::identity(), None);
     }
 
-    let ld_tiles = [
-        // 1. Perched 3/4 front
-        {
-            let mut c = SparrowController::new(start);
-            c.scale = SCALE_DEFAULT;
-            c.set_facing(0.72);
-            step(&mut c, 0.25);
-            render_tile(&c)
-        },
-        // 2. Rapid wing-flap glide upstroke
-        {
-            let mut c = SparrowController::new(start);
-            c.scale = SCALE_DEFAULT;
-            c.set_facing(0.75);
-            c.state = SparrowState::FlapGlide;
-            c.flap_blend = 1.0;
-            c.hover_height = 16.5;
-            c.flap_phase = 0.25;
-            render_tile(&c)
-        },
-        // 3. Happy chirp hop with CHIRP! bubble
-        {
-            let mut c = SparrowController::new(start);
-            c.scale = SCALE_DEFAULT;
-            c.set_facing(0.85);
-            c.on_volume_key(true);
-            step(&mut c, 0.24);
-            render_tile(&c)
-        },
-        // 4. Ultra-round mochi puff-ball sleep
-        {
-            let mut c = SparrowController::new(start);
-            c.scale = SCALE_DEFAULT;
-            c.set_facing(0.72);
-            step(&mut c, 5.4);
-            render_tile(&c)
-        },
+    let ld_variants = [
+        SparrowVariant::TreeSparrow,
+        SparrowVariant::LongTailedTit,
+        SparrowVariant::RedWhiskeredBulbul,
+        SparrowVariant::GreatTit,
     ];
-
-    for (idx, tile) in ld_tiles.iter().enumerate() {
+    for (idx, &variant) in ld_variants.iter().enumerate() {
+        let mut c = SparrowController::new(start);
+        c.scale = SCALE_DEFAULT;
+        c.set_variant(variant);
+        c.set_facing(2.28);
+        step(&mut c, 0.25);
+        let tile = render_tile(&c);
         let x = (idx as i32) * 222 - 42;
-        s3.draw_pixmap(x, -42, tile.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
-        s3.draw_pixmap(x, 218, tile.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
+        s3.draw_pixmap(
+            x,
+            -40,
+            tile.as_ref(),
+            &PixmapPaint::default(),
+            Transform::identity(),
+            None,
+        );
+        s3.draw_pixmap(
+            x,
+            220,
+            tile.as_ref(),
+            &PixmapPaint::default(),
+            Transform::identity(),
+            None,
+        );
     }
     s3.save_png(out_dir().join("sparrow_03_light_dark.png"))
+        .unwrap();
+
+    // -------------------------------------------------------------------------
+    // Snapshot 4: sparrow_04_variants.png (Clean 2x4 grid of ALL 8 "球球啾" variants!)
+    // Matches the reference sheet's cozy 3/4 front-left angle with soft dynamic shadows.
+    // Row 1: BlackThroatedTit, AzureTit, RedWhiskeredBulbul, TreeSparrow
+    // Row 2: LongTailedTit, BarnSwallow, GreatTit, LongTailedShrike
+    // -------------------------------------------------------------------------
+    let mut s4 = Pixmap::new(960, 520).unwrap();
+    s4.fill(Color::from_rgba8(244, 246, 250, 255));
+
+    let grid_variants: [SparrowVariant; 8] = [
+        SparrowVariant::BlackThroatedTit,
+        SparrowVariant::AzureTit,
+        SparrowVariant::RedWhiskeredBulbul,
+        SparrowVariant::TreeSparrow,
+        SparrowVariant::LongTailedTit,
+        SparrowVariant::BarnSwallow,
+        SparrowVariant::GreatTit,
+        SparrowVariant::LongTailedShrike,
+    ];
+    for (idx, &variant) in grid_variants.iter().enumerate() {
+        let mut c = SparrowController::new(start);
+        c.scale = SCALE_DEFAULT;
+        c.set_variant(variant);
+        c.set_facing(2.28);
+        step(&mut c, 0.22);
+        let tile = render_tile(&c);
+        assert!(count_opaque(&tile) > 3500, "Variant grid {variant:?} too sparse");
+
+        let col = (idx % 4) as i32;
+        let row = (idx / 4) as i32;
+        let x = col * 234 - 36;
+        let y = row * 250 - 38;
+        s4.draw_pixmap(
+            x,
+            y,
+            tile.as_ref(),
+            &PixmapPaint::default(),
+            Transform::identity(),
+            None,
+        );
+    }
+    s4.save_png(out_dir().join("sparrow_04_variants.png"))
         .unwrap();
 }

@@ -60,7 +60,7 @@ impl CompanionSpecies for CatController {
     }
 
     fn set_scale(&mut self, scale: f32) {
-        self.scale = scale;
+        self.scale = scale.clamp(0.20, 15.0);
     }
 
     fn paused(&self) -> bool {
@@ -226,6 +226,30 @@ pub struct LegPose {
     pub radius: f32,
 }
 
+/// One continuous segment of the 3+3 corrugated-cardboard claw ribbon (screen-space px relative to cat origin).
+#[derive(Clone, Copy, Debug)]
+pub struct ScratchSeg {
+    pub a: Vec2,
+    pub b: Vec2,
+    pub perp_a: Vec2,
+    pub perp_b: Vec2,
+    pub alpha_a: f32,
+    pub alpha_b: f32,
+    /// Permanent monotonic node ID so edge paper crumbs stay strictly anchored in world space.
+    pub node_id: u32,
+}
+
+/// One flying or settled corrugated-cardboard paper shred particle (world-locked, relative to cat origin).
+#[derive(Clone, Copy, Debug)]
+pub struct CrumbRender {
+    pub off: Vec2,
+    pub z: f32,
+    pub angle: f32,
+    pub size: f32,
+    pub color_kind: u8,
+    pub alpha: f32,
+}
+
 /// Complete evaluated 3D pose ready for SDF + Marching Squares 2.5D sticker rendering.
 #[derive(Clone, Debug)]
 pub struct CatRigPose {
@@ -260,8 +284,10 @@ pub struct CatRigPose {
     pub fx_yarn: Option<(Vec3, f32, f32, f32)>,
     /// Transient 4-paw clean brake skid lines + rising dust on hard reversals: (screen_offset_px, dir, progress, alpha)
     pub fx_skids: Vec<(Vec2, Vec2, f32, f32)>,
-    /// Corrugated cardboard straight claw scratches left while dragging in Cardboard mode: (screen_offset_px, dir, progress, alpha)
-    pub fx_scratches: Vec<(Vec2, Vec2, f32, f32)>,
+    /// Continuous 3+3 corrugated-cardboard claw ribbon left while dragging in Cardboard mode.
+    pub fx_scratches: Vec<ScratchSeg>,
+    /// World-locked flying & settled cardboard paper shreds sprayed out from the scratching claws.
+    pub fx_crumbs: Vec<CrumbRender>,
     /// Upward takeoff burst & speed-lines strength during LeapPounce launch (0..1)
     pub fx_leap_puff: f32,
     pub shadow_scale: f32,

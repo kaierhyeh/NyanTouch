@@ -3,7 +3,7 @@ use std::f32::consts::PI;
 use crate::math::{lerp, smoothstep, solve_two_bone_ik, wrap_angle, Vec2, Vec3};
 
 use super::controller::CatController;
-use super::{CatRigPose, CatState, EyeMode, LegPose, PawSide};
+use super::{CatRigPose, CatState, CrumbRender, EyeMode, LegPose, PawSide, ScratchSeg};
 
 impl CatController {
     pub fn evaluate_pose(&self) -> CatRigPose {
@@ -375,6 +375,7 @@ impl CatController {
         let pelvis_y = lerp(pelvis_y, 9.6, lie);
         let pelvis_y = lerp(pelvis_y, 9.2, sleep);
         let pelvis_y = lerp(pelvis_y, 18.8, yarn_push);
+        let pelvis_y = lerp(pelvis_y, 24.8, scratch_drag);
         let pelvis_y = lerp(pelvis_y, 27.6 + stretch_pulse * 0.8, stretch_pelvis);
         let pelvis_y = lerp(pelvis_y, lerp(16.8, 15.2, run_extend), self.run_blend);
         let pelvis_y = (lerp(pelvis_y, 13.0, roll_blend)
@@ -393,7 +394,7 @@ impl CatController {
         let chest_y = lerp(chest_y, 10.6, lie);
         let chest_y = lerp(chest_y, 9.6, sleep);
         let chest_y = lerp(chest_y, 13.4, yarn_push);
-        let chest_y = lerp(chest_y, 12.2, scratch_drag);
+        let chest_y = lerp(chest_y, 10.6, scratch_drag);
         let chest_y = lerp(chest_y, 10.2 - stretch_pulse * 0.5, stretch_chest);
         let chest_y = lerp(chest_y, lerp(15.6, 17.4, run_extend), self.run_blend);
         let chest_y = (lerp(chest_y, 15.0, roll_blend)
@@ -417,17 +418,19 @@ impl CatController {
 
         let half_len = 13.2
             * body_stretch
-            * (1.0 + 0.24 * stretch_chest + stretch_pulse * 0.015)
+            * (1.0 + 0.24 * stretch_chest + 0.14 * scratch_drag + stretch_pulse * 0.015)
             * lerp(1.0, 0.56, sit)
             * lerp(1.0, 0.86, lie * (1.0 - sleep))
             * lerp(1.0, 0.70, sleep)
             * lerp(1.0, 0.50, roll_blend);
         let curl_z = sleep * 6.8;
+        let hip_lead_sway =
+            (self.gait_phase * 2.0 * PI).sin() * 2.2 * scratch_drag * self.scratch_motion;
 
         let p0 = Vec3::new(
             -half_len + swat_lunge_x * 0.35,
             pelvis_y,
-            -curl_z * 0.42 + spine_turn_curve * 0.45 - catwalk_sway * 0.6 + leap_wiggle,
+            -curl_z * 0.42 + spine_turn_curve * 0.45 - catwalk_sway * 0.6 + leap_wiggle + hip_lead_sway,
         );
         let p4 = Vec3::new(
             half_len + swat_lunge_x,
@@ -438,6 +441,7 @@ impl CatController {
         let mid_y = (pelvis_y + chest_y) * 0.5
             - lerp(0.5, -2.5, sit)
             - stretch_chest * 3.2
+            - scratch_drag * 1.8
             + lie * 0.6
             + sleep * 0.8
             + run_arch
@@ -465,9 +469,12 @@ impl CatController {
         ];
 
         let head_x_off = lerp(lerp(5.8, 2.8, sit), 4.6, lie);
-        let head_x_off = lerp(head_x_off, 3.4, sleep) + 3.4 * stretch_chest + 2.2 * yarn_push;
+        let head_x_off = lerp(head_x_off, 3.4, sleep)
+            + 3.4 * stretch_chest
+            + 2.4 * scratch_drag
+            + 2.2 * yarn_push;
         let head_y_off = lerp(lerp(11.6, 12.6, sit), 9.2, lie);
-        let head_y_off = lerp(head_y_off, 4.8, sleep);
+        let head_y_off = lerp(head_y_off, 4.8, sleep) - 1.8 * scratch_drag;
         let head_y_off = lerp(head_y_off, 9.4, yarn_push);
         let head_y_off = lerp(head_y_off, 7.2, stretch_chest);
         let head_stand = Vec3::new(
@@ -670,14 +677,9 @@ impl CatController {
             }
 
             if scratch_drag > 0.01 && is_front {
-                // Rapid alternating front-paw cardboard scratching strokes along the floor!
-                let rake = (self.scratch_rake_phase + if side < 0.0 { 0.0 } else { PI }).sin();
-                let rake_lift = rake.max(0.0);
-                let scratch_pos = Vec3::new(
-                    half_len + 10.5 + rake * 6.2,
-                    3.4 + rake_lift * 4.2,
-                    side * 5.2,
-                );
+                // Hip-led cardboard scratching: front feet lay FLAT & STILL dug into the cardboard floor
+                // (zero up-and-down lifting!), while the raised hindquarters step backward to pull the claws!
+                let scratch_pos = Vec3::new(half_len + 13.8, 3.1, side * 6.0);
                 paw = paw.lerp(scratch_pos, scratch_drag);
             }
 
@@ -1084,21 +1086,65 @@ impl CatController {
             })
             .collect();
 
-        let fx_scratches: Vec<(Vec2, Vec2, f32, f32)> = self
-            .scratches
-            .iter()
-            .filter_map(|sc| {
-                let off = sc.world_pos.sub(self.pos);
-                if off.len() > 152.0 {
-                    return None;
-                }
-                let progress = (sc.age / sc.duration).clamp(0.0, 1.0);
-                let alpha = if progress < 0.68 {
+        let mut fx_scratches: Vec<ScratchSeg> = Vec::new();
+        let node_count = self.scratch_nodes.len();
+        if node_count >= 2 {
+            let fade_of = |age: f32, dur: f32| -> f32 {
+                let p = (age / dur).clamp(0.0, 1.0);
+                if p < 0.62 {
                     1.0
                 } else {
-                    (1.0 - (progress - 0.68) / 0.32).clamp(0.0, 1.0)
+                    (1.0 - (p - 0.62) / 0.38).clamp(0.0, 1.0)
+                }
+            };
+            for i in 0..node_count - 1 {
+                let n0 = self.scratch_nodes[i];
+                let n1 = self.scratch_nodes[i + 1];
+                if n0.stroke_id != n1.stroke_id {
+                    continue;
+                }
+                let a = n0.world_pos.sub(self.pos);
+                let b = n1.world_pos.sub(self.pos);
+                if a.len() > 210.0 && b.len() > 210.0 {
+                    continue;
+                }
+                fx_scratches.push(ScratchSeg {
+                    a,
+                    b,
+                    perp_a: n0.perp,
+                    perp_b: n1.perp,
+                    alpha_a: fade_of(n0.age, n0.duration),
+                    alpha_b: fade_of(n1.age, n1.duration),
+                    node_id: n0.node_id,
+                });
+            }
+        }
+
+        let fx_crumbs: Vec<CrumbRender> = self
+            .cardboard_crumbs
+            .iter()
+            .filter_map(|c| {
+                let off = c.world_pos.sub(self.pos);
+                if off.len() > 260.0 {
+                    return None;
+                }
+                let p = (c.age / c.duration).clamp(0.0, 1.0);
+                let alpha = if p < 0.65 {
+                    1.0
+                } else {
+                    (1.0 - (p - 0.65) / 0.35).clamp(0.0, 1.0)
                 };
-                Some((off, sc.dir, progress, alpha))
+                if alpha < 0.03 {
+                    return None;
+                }
+                Some(CrumbRender {
+                    off,
+                    z: c.z,
+                    angle: c.angle,
+                    size: c.size,
+                    color_kind: c.color_kind,
+                    alpha,
+                })
             })
             .collect();
 
@@ -1133,6 +1179,7 @@ impl CatController {
             fx_yarn,
             fx_skids,
             fx_scratches,
+            fx_crumbs,
             fx_leap_puff,
             shadow_scale,
             roll_blend,

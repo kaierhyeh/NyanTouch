@@ -3,8 +3,8 @@ use std::f32::consts::PI;
 use tiny_skia::{Color, FillRule, Mask, Paint, PathBuilder, Pixmap, Transform};
 
 use crate::math::{project, Projected, Vec2, Vec3};
-use crate::species::appearance::EyeStyle;
-use crate::species::cat::{CatRigPose, Coat, EyeMode};
+use crate::species::appearance::{EyeFill, EyeShape, EyeStyle};
+use crate::species::cat::{CatRigPose, Coat, CrumbRender, EyeMode, ScratchSeg};
 
 use super::sdf::{
     fill_circle, fill_ellipse_rot, stroke_ellipse_rot, stroke_line_masked, stroke_quad_masked,
@@ -257,10 +257,9 @@ pub(super) fn draw_face(
     for side in [-1.0_f32, 1.0_f32] {
         if let Some((ep, facing)) = project_on_head(side * 0.50, eye_el) {
             let foreshorten = facing.clamp(0.36, 1.0);
-            let (rx, ry) = match eye_style {
-                EyeStyle::Oval => (3.65 * s * foreshorten, 4.75 * s),
-                EyeStyle::RoundRing => (4.20 * s * foreshorten, 4.25 * s),
-                EyeStyle::SolidDot => (3.85 * s * foreshorten, 4.00 * s),
+            let (rx, ry) = match eye_style.shape {
+                EyeShape::Elliptic => (3.65 * s * foreshorten, 4.75 * s),
+                EyeShape::Circle => (4.15 * s * foreshorten, 4.20 * s),
             };
             let eye_tilt = if pose.roll_blend > 0.2 {
                 -pose.head_pitch * pose.head_yaw.cos() * pose.roll_blend
@@ -268,30 +267,34 @@ pub(super) fn draw_face(
                 pose.head_roll * 0.4
             };
 
-            let ring_stroke_col = pal
-                .custom_eye
-                .unwrap_or(if pal.is_ring_eye { pal.eye_ring } else { pal.eye_fill });
-            let solid_dot_col = pal.custom_eye.unwrap_or_else(|| {
+            // Independent Left/Right eye colors (heterochromia support!):
+            // When facing the viewer (head_yaw = +PI/2), side > 0 projects to screen-LEFT (`eye_l`),
+            // and side < 0 projects to screen-RIGHT (`eye_r`), matching the live preview avatar 1:1!
+            let (eye_ring, custom_eye) = if side > 0.0 {
+                (pal.eye_ring_l, pal.custom_eye_l)
+            } else {
+                (pal.eye_ring_r, pal.custom_eye_r)
+            };
+            let ring_stroke_col = custom_eye
+                .unwrap_or(if pal.is_ring_eye { eye_ring } else { pal.eye_fill });
+            let solid_dot_col = custom_eye.unwrap_or_else(|| {
                 if pal.is_ring_eye {
-                    pal.eye_ring
+                    eye_ring
                 } else {
                     pal.eye_pupil
                 }
             });
+            let ring_w = match eye_style.shape {
+                EyeShape::Elliptic => 1.75 * s,
+                EyeShape::Circle => 1.88 * s,
+            };
 
             match pose.eye_mode {
-                EyeMode::Open => match eye_style {
-                    EyeStyle::RoundRing => {
-                        fill_ellipse_rot(pixmap, ep.x, ep.y, rx, ry, eye_tilt, pal.fur, None);
-                        stroke_ellipse_rot(pixmap, ep.x, ep.y, rx, ry, eye_tilt, 1.90 * s, ring_stroke_col);
-                    }
-                    EyeStyle::SolidDot => {
-                        fill_ellipse_rot(pixmap, ep.x, ep.y, rx, ry, eye_tilt, solid_dot_col, None);
-                    }
-                    EyeStyle::Oval => {
+                EyeMode::Open => match eye_style.fill {
+                    EyeFill::Hollow => {
                         if pal.is_ring_eye {
                             fill_ellipse_rot(pixmap, ep.x, ep.y, rx, ry, eye_tilt, pal.eye_fill, None);
-                            stroke_ellipse_rot(pixmap, ep.x, ep.y, rx, ry, eye_tilt, 1.75 * s, pal.eye_ring);
+                            stroke_ellipse_rot(pixmap, ep.x, ep.y, rx, ry, eye_tilt, ring_w, ring_stroke_col);
                         } else {
                             fill_ellipse_rot(pixmap, ep.x, ep.y, rx, ry, eye_tilt, pal.eye_fill, None);
                             let px = ep.x + pose.eye_look.x * 1.15 * s * foreshorten;
@@ -315,37 +318,26 @@ pub(super) fn draw_face(
                                     ry,
                                     eye_tilt,
                                     1.15 * s,
-                                    pal.eye_ring,
+                                    ring_stroke_col,
                                 );
                             }
                         }
                     }
+                    EyeFill::Filled => {
+                        fill_ellipse_rot(pixmap, ep.x, ep.y, rx, ry, eye_tilt, solid_dot_col, None);
+                    }
                 },
                 EyeMode::Drowsy(closeness) => {
                     let c = closeness.clamp(0.0, 1.0);
-                    let lid_col = match eye_style {
-                        EyeStyle::RoundRing => ring_stroke_col,
-                        EyeStyle::SolidDot => solid_dot_col,
-                        EyeStyle::Oval => {
-                            if pal.is_ring_eye {
-                                pal.eye_ring
-                            } else {
-                                pal.eye_pupil
-                            }
-                        }
+                    let lid_col = match eye_style.fill {
+                        EyeFill::Hollow => ring_stroke_col,
+                        EyeFill::Filled => solid_dot_col,
                     };
-                    match eye_style {
-                        EyeStyle::RoundRing => {
-                            fill_ellipse_rot(pixmap, ep.x, ep.y, rx, ry, eye_tilt, pal.fur, None);
-                            stroke_ellipse_rot(pixmap, ep.x, ep.y, rx, ry, eye_tilt, 1.90 * s, ring_stroke_col);
-                        }
-                        EyeStyle::SolidDot => {
-                            fill_ellipse_rot(pixmap, ep.x, ep.y, rx, ry, eye_tilt, solid_dot_col, None);
-                        }
-                        EyeStyle::Oval => {
+                    match eye_style.fill {
+                        EyeFill::Hollow => {
                             if pal.is_ring_eye {
                                 fill_ellipse_rot(pixmap, ep.x, ep.y, rx, ry, eye_tilt, pal.eye_fill, None);
-                                stroke_ellipse_rot(pixmap, ep.x, ep.y, rx, ry, eye_tilt, 1.75 * s, pal.eye_ring);
+                                stroke_ellipse_rot(pixmap, ep.x, ep.y, rx, ry, eye_tilt, ring_w, ring_stroke_col);
                             } else {
                                 fill_ellipse_rot(pixmap, ep.x, ep.y, rx, ry, eye_tilt, pal.eye_fill, None);
                                 fill_ellipse_rot(
@@ -359,6 +351,9 @@ pub(super) fn draw_face(
                                     None,
                                 );
                             }
+                        }
+                        EyeFill::Filled => {
+                            fill_ellipse_rot(pixmap, ep.x, ep.y, rx, ry, eye_tilt, solid_dot_col, None);
                         }
                     }
                     let lid_y = ep.y - ry + (ry * 1.62) * c;
@@ -387,7 +382,7 @@ pub(super) fn draw_face(
                     );
                 }
                 EyeMode::Blink | EyeMode::Sleep => {
-                    let arc_col = if pal.is_ring_eye { pal.eye_ring } else { pal.eye_pupil };
+                    let arc_col = if pal.is_ring_eye { eye_ring } else { pal.eye_pupil };
                     stroke_quad_masked(
                         pixmap,
                         (ep.x - rx * 0.95, ep.y - 0.3 * s),
@@ -399,7 +394,7 @@ pub(super) fn draw_face(
                     );
                 }
                 EyeMode::Happy => {
-                    let arc_col = if pal.is_ring_eye { pal.eye_ring } else { pal.eye_pupil };
+                    let arc_col = if pal.is_ring_eye { eye_ring } else { pal.eye_pupil };
                     stroke_quad_masked(
                         pixmap,
                         (ep.x - rx * 1.05, ep.y + 1.2 * s),
@@ -414,7 +409,7 @@ pub(super) fn draw_face(
                     let a = pose.fx_phase * 9.0;
                     let r = 3.2 * s * foreshorten.max(0.55);
                     let (sa, ca) = a.sin_cos();
-                    let col = if pal.is_ring_eye { pal.eye_ring } else { pal.eye_pupil };
+                    let col = if pal.is_ring_eye { eye_ring } else { pal.eye_pupil };
                     stroke_line_masked(
                         pixmap,
                         ep.x - ca * r,
@@ -807,117 +802,185 @@ pub(super) fn draw_skid_marks(
     }
 }
 
-/// Renders crisp 2-paw STRAIGHT corrugated-cardboard claw scratches + torn kraft paper crumbs
-/// left along the desktop when dragging in Cardboard Scratch mode (抓厚紙板拖曳動畫).
+/// Renders a continuous Style-A corrugated-cardboard 3+3 claw ribbon (3 left-paw claws + 3 right-paw claws)
+/// with kraft-paper tearing texture, flying crumbs at the active paw tip, and smooth radial fadeout before the canvas border!
 pub(super) fn draw_cardboard_scratches(
     pixmap: &mut Pixmap,
-    scratches: &[(Vec2, Vec2, f32, f32)],
+    scratches: &[ScratchSeg],
     origin: Vec2,
     s: f32,
 ) {
-    for &(offset, dir, progress, alpha) in scratches {
-        let a = alpha.clamp(0.0, 1.0);
-        if a < 0.03 {
+    if scratches.is_empty() {
+        return;
+    }
+
+    let w = pixmap.width() as f32;
+    let h = pixmap.height() as f32;
+    let edge_fade = |pt: Vec2| -> f32 {
+        let d_edge = pt.x.min(w - pt.x).min(pt.y).min(h - pt.y);
+        ((d_edge - 8.0) / 42.0).clamp(0.0, 1.0)
+    };
+
+    // 2 front-paw groups (left -6.6, right +6.6) x 3 toes (-2.25, 0.0, +2.25) with natural middle-claw emphasis
+    let paw_groups = [-6.6_f32, 6.6_f32];
+    let toe_specs: [(f32, f32); 3] = [
+        (-2.25, 0.90), // outer toe
+        (0.0,   1.06), // middle toe
+        (2.25,  0.92), // inner toe
+    ];
+
+    // Precompute screen-space endpoints + blended edge-faded alpha for clean 3-pass layering.
+    // Note: `origin + seg.a` aligns 1:1 with the exact screen coordinates of the cursor track!
+    let mut visible: Vec<(Vec2, Vec2, Vec2, Vec2, f32, u32)> = Vec::with_capacity(scratches.len());
+    for seg in scratches {
+        let pa = Vec2::new(origin.x + seg.a.x, origin.y + seg.a.y);
+        let pb = Vec2::new(origin.x + seg.b.x, origin.y + seg.b.y);
+        let fa = seg.alpha_a * edge_fade(pa);
+        let fb = seg.alpha_b * edge_fade(pb);
+        let a = ((fa + fb) * 0.5).clamp(0.0, 1.0);
+        if a < 0.025 {
             continue;
         }
-        let cx = origin.x + offset.x;
-        let cy = origin.y + offset.y + 4.5 * s;
-        let d = dir.normalized();
-        let perp = Vec2::new(-d.y, d.x);
+        visible.push((pa, pb, seg.perp_a, seg.perp_b, a, seg.node_id));
+    }
+    if visible.is_empty() {
+        return;
+    }
 
-        let rip = (progress / 0.14).clamp(0.15, 1.0);
-
-        let paper_halo = rgba_clamped(0.98, 0.95, 0.89, a * 0.86);
-        let kraft_torn = rgba_clamped(0.84, 0.67, 0.44, a * 0.98);
-        let kraft_hi = rgba_clamped(0.94, 0.82, 0.62, a * 0.95);
-        let flute_rib = rgba_clamped(0.62, 0.43, 0.24, a * 0.92);
-        let deep_gouge = rgba_clamped(0.32, 0.19, 0.09, a * 0.96);
-
-        let tracks: [(f32, f32, f32); 2] = [
-            (-5.0, 26.5, 0.5),
-            (5.0, 23.5, -0.8),
-        ];
-
-        for (idx, &(lat_u, full_len_u, shift_u)) in tracks.iter().enumerate() {
-            let lat = lat_u * s;
-            let len = full_len_u * rip * s;
-            let start_off = (-12.5 + shift_u) * s;
-            let x0 = cx + perp.x * lat + d.x * start_off;
-            let y0 = cy + perp.y * lat + d.y * start_off;
-            let x1 = x0 + d.x * len;
-            let y1 = y0 + d.y * len;
-
-            stroke_line_masked(pixmap, x0, y0, x1, y1, 3.6 * s, paper_halo, None);
-            stroke_line_masked(pixmap, x0, y0, x1, y1, 2.65 * s, kraft_torn, None);
-            stroke_line_masked(pixmap, x0, y0, x1, y1, 1.35 * s, deep_gouge, None);
-
-            let rib_count = ((full_len_u * rip) / 4.0).floor() as i32;
-            for r in 1..=rib_count {
-                let t_u = (r as f32) * 4.0 * s;
-                if t_u >= len - 1.4 * s {
-                    break;
-                }
-                let rx = x0 + d.x * t_u;
-                let ry = y0 + d.y * t_u;
+    // Pass 1: Slim pale paper tear rim beneath all 6 continuous claw strands (Option B default: 1.76x)
+    for &(pa, pb, perp_a, perp_b, a, _) in &visible {
+        let paper_halo = rgba_clamped(0.98, 0.95, 0.88, a * 0.78);
+        for &paw_lat in &paw_groups {
+            for &(toe_lat, w_k) in &toe_specs {
+                let lat = (paw_lat + toe_lat) * s;
                 stroke_line_masked(
                     pixmap,
-                    rx - perp.x * 0.68 * s,
-                    ry - perp.y * 0.68 * s,
-                    rx + perp.x * 0.68 * s,
-                    ry + perp.y * 0.68 * s,
-                    0.75 * s,
-                    flute_rib,
+                    pa.x + perp_a.x * lat,
+                    pa.y + perp_a.y * lat,
+                    pb.x + perp_b.x * lat,
+                    pb.y + perp_b.y * lat,
+                    1.76 * w_k * s,
+                    paper_halo,
                     None,
                 );
-                if (r + idx as i32) % 2 == 0 {
-                    let fside = if (r + idx as i32) % 4 == 0 { 1.0 } else { -1.0 };
-                    let fx = rx + perp.x * fside * 2.0 * s - d.x * 0.9 * s;
-                    let fy = ry + perp.y * fside * 2.0 * s - d.y * 0.9 * s;
-                    stroke_line_masked(
-                        pixmap,
-                        rx + perp.x * fside * 0.85 * s,
-                        ry + perp.y * fside * 0.85 * s,
-                        fx,
-                        fy,
-                        0.90 * s,
-                        kraft_hi,
-                        None,
-                    );
-                }
             }
+        }
+    }
 
-            let flap_dir = if idx == 0 { -1.0 } else { 1.0 };
-            let cx_tip = x1 + d.x * 1.4 * s + perp.x * flap_dir * 1.8 * s;
-            let cy_tip = y1 + d.y * 1.4 * s + perp.y * flap_dir * 1.8 * s;
-            fill_ellipse_rot(pixmap, cx_tip, cy_tip, 1.75 * s, 1.05 * s, d.y.atan2(d.x) + flap_dir * 0.5, kraft_hi, None);
+    // Pass 2: Warm kraft-brown torn corrugated cardboard edge
+    for &(pa, pb, perp_a, perp_b, a, _) in &visible {
+        let kraft_torn = rgba_clamped(0.84, 0.66, 0.42, a * 0.96);
+        for &paw_lat in &paw_groups {
+            for &(toe_lat, w_k) in &toe_specs {
+                let lat = (paw_lat + toe_lat) * s;
+                stroke_line_masked(
+                    pixmap,
+                    pa.x + perp_a.x * lat,
+                    pa.y + perp_a.y * lat,
+                    pb.x + perp_b.x * lat,
+                    pb.y + perp_b.y * lat,
+                    1.50 * w_k * s,
+                    kraft_torn,
+                    None,
+                );
+            }
+        }
+    }
+
+    // Pass 3: Crisp deep-brown gouge core + world-locked corrugated paper crumbs (keyed strictly by permanent `node_id`!)
+    for &(pa, pb, perp_a, perp_b, a, node_id) in &visible {
+        let deep_gouge = rgba_clamped(0.32, 0.19, 0.09, a * 0.96);
+        let crumb_light = rgba_clamped(0.92, 0.79, 0.56, a * 0.92);
+        let crumb_dark = rgba_clamped(0.56, 0.37, 0.20, a * 0.88);
+        for &paw_lat in &paw_groups {
+            for &(toe_lat, w_k) in &toe_specs {
+                let lat = (paw_lat + toe_lat) * s;
+                let x0 = pa.x + perp_a.x * lat;
+                let y0 = pa.y + perp_a.y * lat;
+                let x1 = pb.x + perp_b.x * lat;
+                let y1 = pb.y + perp_b.y * lat;
+                stroke_line_masked(pixmap, x0, y0, x1, y1, 0.78 * w_k * s, deep_gouge, None);
+            }
         }
 
-        let scatter = (progress * 2.4).min(1.0);
-        let crumb_a = a * (1.0 - progress * 0.45).clamp(0.0, 1.0);
-        let crumb_col = rgba_clamped(0.86, 0.70, 0.46, crumb_a);
-        let crumb_dark = rgba_clamped(0.55, 0.36, 0.19, crumb_a);
-        let crumbs: [(f32, f32, f32, f32, bool); 5] = [
-            (13.0, -7.2, 6.5, 1.6, false),
-            (15.5, -1.8, 9.0, 1.4, true),
-            (14.5, 4.8, 8.0, 1.7, false),
-            (11.0, 8.8, 5.5, 1.3, true),
-            (17.0, 1.6, 11.5, 1.2, false),
-        ];
-        for &(fwd_u, lat_u, fly_u, rad_u, dark) in &crumbs {
-            let px = cx + d.x * (fwd_u + fly_u * scatter) * s + perp.x * (lat_u * (1.0 + scatter * 0.45)) * s;
-            let py = cy + d.y * (fwd_u + fly_u * scatter) * s + perp.y * (lat_u * (1.0 + scatter * 0.45)) * s
-                - (scatter * PI).sin() * 4.0 * s;
+        // World-space anchored kraft paper crumbs along the ribbon edges:
+        // Deterministic from permanent `node_id` (NEVER from array index or moving tip!),
+        // so every single crumb stays 100% nailed to its exact desktop pixel until it fades out!
+        if node_id % 2 == 0 {
+            let h = node_id.wrapping_mul(2654435761);
+            let side = if (node_id / 2) % 2 == 0 { 1.0_f32 } else { -1.0_f32 };
+            let jitter_lat = 10.4 + ((h >> 8) & 0xF) as f32 * 0.16;
+            let rad = 1.05 + ((h >> 16) & 0x7) as f32 * 0.06;
+            let angle = ((h >> 24) & 0xFF) as f32 * 0.025;
+            let dark = (h & 4) != 0;
+            let mid_x = (pa.x + pb.x) * 0.5 + ((perp_a.x + perp_b.x) * 0.5) * side * jitter_lat * s;
+            let mid_y = (pa.y + pb.y) * 0.5 + ((perp_a.y + perp_b.y) * 0.5) * side * jitter_lat * s;
             fill_ellipse_rot(
                 pixmap,
-                px,
-                py,
-                rad_u * s,
-                rad_u * 0.62 * s,
-                fwd_u + scatter * 2.4,
-                if dark { crumb_dark } else { crumb_col },
+                mid_x,
+                mid_y,
+                rad * s,
+                rad * 0.60 * s,
+                angle,
+                if dark { crumb_dark } else { crumb_light },
                 None,
             );
         }
+    }
+}
+
+/// Renders physical world-locked cardboard paper shreds spraying out from the scratching claws.
+/// Called twice: first with `airborne = false` (settled floor crumbs behind the cat),
+/// then with `airborne = true` (flying mid-air paper shreds popping out in front of the paws!).
+pub(super) fn draw_cardboard_crumbs(
+    pixmap: &mut Pixmap,
+    crumbs: &[CrumbRender],
+    airborne: bool,
+    origin: Vec2,
+    s: f32,
+) {
+    if crumbs.is_empty() {
+        return;
+    }
+    let w = pixmap.width() as f32;
+    let h = pixmap.height() as f32;
+
+    for c in crumbs {
+        let is_air = c.z > 0.6;
+        if is_air != airborne {
+            continue;
+        }
+        let gx = origin.x + c.off.x;
+        let gy = origin.y + c.off.y;
+        let px = gx;
+        let py = gy - c.z;
+        let d_edge = px.min(w - px).min(py).min(h - py);
+        let edge_a = ((d_edge - 6.0) / 30.0).clamp(0.0, 1.0);
+        let a = (c.alpha * edge_a).clamp(0.0, 1.0);
+        if a < 0.03 {
+            continue;
+        }
+
+        let rx = c.size * s;
+        let ry = c.size * 0.58 * s;
+
+        // Subtle floor speck shadow underneath airborne crumbs so the upward spray height pops!
+        if is_air {
+            let sh_scale = (1.0 / (1.0 + c.z * 0.025)).clamp(0.45, 1.0);
+            let sh_col = rgba_clamped(0.10, 0.11, 0.15, a * 0.24 * sh_scale);
+            fill_ellipse_rot(pixmap, gx, gy + 1.5 * s, rx * 0.9 * sh_scale, ry * 0.65 * sh_scale, 0.0, sh_col, None);
+        }
+
+        // Crisp pale paper rim so crumbs read vividly on both dark and light desktops
+        let rim_col = rgba_clamped(0.98, 0.95, 0.88, a * 0.72);
+        fill_ellipse_rot(pixmap, px, py, rx + 0.55 * s, ry + 0.55 * s, c.angle, rim_col, None);
+
+        let fill_col = match c.color_kind {
+            0 => rgba_clamped(0.95, 0.85, 0.64, a * 0.96), // pale torn paper fiber
+            1 => rgba_clamped(0.84, 0.64, 0.38, a * 0.96), // warm kraft cardboard
+            _ => rgba_clamped(0.52, 0.34, 0.18, a * 0.94), // deep corrugated core chip
+        };
+        fill_ellipse_rot(pixmap, px, py, rx, ry, c.angle, fill_col, None);
     }
 }
 

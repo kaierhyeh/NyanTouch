@@ -4,7 +4,7 @@ mod render;
 mod tests;
 
 pub use controller::SharkController;
-pub use render::{render_shark, render_shark_cursor_dot};
+pub use render::{render_shark, render_shark_cursor_dot, render_shark_cursor_dot_for_variant};
 
 use tiny_skia::Pixmap;
 
@@ -14,6 +14,37 @@ use super::{CompanionSpecies, PawSide, SoundCue, SpeciesKind};
 
 /// Default scale matching NyanTouch's companion sizing.
 pub const SHARK_SCALE_DEFAULT: f32 = 1.28;
+
+/// Selectable shark looks for the Style (造型) area.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum SharkVariant {
+    /// 經典藍鯊: sleek pointed snout, slate ocean-blue coat, creamy belly.
+    #[default]
+    Classic,
+    /// 雙髻鯊: wide T-shaped cephalofoil with the eyes perched on the hammer tips.
+    Hammerhead,
+    /// 鯨鯊: broad flattened snout, wide front smile, creamy polka dots & pale grid lines.
+    WhaleShark,
+    /// 殺人鯨 / 虎鯨: glossy black body, tall dorsal fin, white eye patch & grey saddle.
+    Orca,
+}
+
+pub const ALL_SHARK_VARIANTS: [SharkVariant; 4] = [
+    SharkVariant::Classic,
+    SharkVariant::Hammerhead,
+    SharkVariant::WhaleShark,
+    SharkVariant::Orca,
+];
+
+/// World-space tapered 3D capsule used for variant-specific head anatomy
+/// (ogive snout, hammerhead cephalofoil, whale-shark broad snout lobes).
+#[derive(Clone, Copy, Debug)]
+pub struct SharkCap {
+    pub a: Vec3,
+    pub ra: f32,
+    pub b: Vec3,
+    pub rb: f32,
+}
 
 /// Expressive eye modes for the 2.5D stylized Shark.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,9 +88,24 @@ pub enum SharkState {
     Loading,
 }
 
+/// One movement-triggered expanding water ripple anchored at the point where the dorsal fin moved.
+#[derive(Clone, Copy, Debug)]
+pub struct SharkRipple {
+    pub world_xz: Vec2,
+    pub progress: f32,
+    pub alpha: f32,
+}
+
 /// Complete evaluated 3D shark rig pose ready for 2.5D SDF + Marching Squares rendering.
 #[derive(Clone, Debug)]
 pub struct SharkRigPose {
+    /// Selected look (anatomy + palette + markings).
+    pub variant: SharkVariant,
+    /// Extra variant head capsules (included in silhouette, shadow and 3D surface queries).
+    pub head_caps: Vec<SharkCap>,
+    /// Hammerhead cephalofoil chain `[tip_l, mid_l, center, mid_r, tip_r]` with radii.
+    pub hammer: Option<([Vec3; 5], [f32; 5])>,
+
     /// 8-node spine from snout tip (`0`) through head (`1`), chest (`2`), dorsal (`3`),
     /// hind torso (`4`), pelvic (`5`), peduncle (`6`), to caudal base (`7`).
     pub spine: [Vec3; 8],
@@ -110,7 +156,9 @@ pub struct SharkRigPose {
     pub water_y: f32,
     /// World-space center of the concentric water ripples.
     pub ripple_center: Vec3,
-    /// Continuous phase for expanding concentric water ripples & splash effects.
+    /// Movement-triggered expanding water ripples spawned only as the shark glides through water.
+    pub ripples: Vec<SharkRipple>,
+    /// Continuous phase for splash effects.
     pub fx_phase: f32,
 
     /// Playful bite comic spark FX `(world_pos, alpha)`.
@@ -140,7 +188,7 @@ impl CompanionSpecies for SharkController {
     }
 
     fn set_scale(&mut self, scale: f32) {
-        self.scale = scale.clamp(0.55, 2.20);
+        self.scale = scale.clamp(0.20, 15.0);
     }
 
     fn paused(&self) -> bool {
@@ -213,6 +261,6 @@ impl CompanionSpecies for SharkController {
     }
 
     fn render_cursor_dot(&self, size: u32) -> Pixmap {
-        render_shark_cursor_dot(size)
+        render_shark_cursor_dot_for_variant(size, self.variant)
     }
 }

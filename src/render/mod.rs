@@ -15,10 +15,10 @@ use crate::math::{project, Projected, Vec2, Vec3};
 use crate::species::appearance::{AppearanceConfig, ColorSlot};
 use crate::species::cat::{CatRigPose, Coat};
 
-use self::coats::draw_coat_markings;
+use self::coats::{draw_body_markings, draw_head_markings};
 use self::face_fx::{
-    draw_bones_overlay, draw_cardboard_scratches, draw_face, draw_fx, draw_leap_takeoff_fx,
-    draw_skid_marks, draw_subtle_rims, draw_yarn_ball,
+    draw_bones_overlay, draw_cardboard_crumbs, draw_cardboard_scratches, draw_face, draw_fx,
+    draw_leap_takeoff_fx, draw_skid_marks, draw_subtle_rims, draw_yarn_ball,
 };
 use self::sdf::{
     fill_circle, fill_ellipse_rot, marching_squares_path, smin, stroke_quad_masked, EllipsePrim,
@@ -31,122 +31,141 @@ pub(super) struct Palette {
     pub rim: Color,
     pub stripe: Option<Color>,
     pub patch: Option<Color>,
-    pub eye_ring: Color,
+    pub eye_ring_l: Color,
+    pub eye_ring_r: Color,
     pub eye_fill: Color,
     pub eye_pupil: Color,
     pub sticker: Color,
     pub is_ring_eye: bool,
-    pub custom_eye: Option<Color>,
+    pub custom_eye_l: Option<Color>,
+    pub custom_eye_r: Option<Color>,
 }
 
 /// Returns the default base RGB of each editable color slot for a given coat (used by the UI HSV editor).
 pub fn default_slot_rgb(coat: Coat, slot: ColorSlot) -> [u8; 3] {
+    if matches!(slot, ColorSlot::EyeL | ColorSlot::EyeR) {
+        // All cats share the Black Cat's iconic warm golden-yellow default eye color!
+        return [242, 192, 54];
+    }
     match (coat, slot) {
         (Coat::Black, ColorSlot::Fur) => [10, 10, 12],
         (Coat::Black, ColorSlot::Stripe) => [48, 48, 56],
         (Coat::Black, ColorSlot::Bib) => [236, 238, 242],
-        (Coat::Black, ColorSlot::Eye) => [242, 192, 54],
 
         (Coat::Orange, ColorSlot::Fur) => [238, 142, 53],
         (Coat::Orange, ColorSlot::Stripe) => [188, 90, 24],
         (Coat::Orange, ColorSlot::Bib) => [252, 236, 212],
-        (Coat::Orange, ColorSlot::Eye) => [255, 255, 255],
 
         (Coat::White, ColorSlot::Fur) => [248, 248, 250],
         (Coat::White, ColorSlot::Stripe) => [188, 192, 204],
         (Coat::White, ColorSlot::Bib) => [255, 255, 255],
-        (Coat::White, ColorSlot::Eye) => [92, 178, 240],
 
         (Coat::Calico, ColorSlot::Fur) => [248, 244, 236],
         (Coat::Calico, ColorSlot::Stripe) => [234, 134, 48],
         (Coat::Calico, ColorSlot::Bib) => [32, 30, 34],
-        (Coat::Calico, ColorSlot::Eye) => [236, 184, 58],
 
         (Coat::MaineCoon, ColorSlot::Fur) => [84, 98, 118],
         (Coat::MaineCoon, ColorSlot::Stripe) => [36, 44, 58],
         (Coat::MaineCoon, ColorSlot::Bib) => [184, 194, 210],
-        (Coat::MaineCoon, ColorSlot::Eye) => [154, 212, 74],
 
         (Coat::MaineCoonRed, ColorSlot::Fur) => [214, 112, 48],
         (Coat::MaineCoonRed, ColorSlot::Stripe) => [112, 48, 22],
         (Coat::MaineCoonRed, ColorSlot::Bib) => [252, 226, 184],
-        (Coat::MaineCoonRed, ColorSlot::Eye) => [246, 188, 52],
+
+        (_, ColorSlot::EyeL | ColorSlot::EyeR) => [242, 192, 54],
     }
 }
 
 pub(super) fn palette_for(coat: Coat, app: &AppearanceConfig) -> Palette {
+    // Unified Black-Cat golden-ring eyes across all 6 default cat coats!
+    let eye_ring = Color::from_rgba8(242, 192, 54, 255);
+    let eye_fill = Color::from_rgba8(14, 14, 18, 255);
+    let eye_pupil = Color::from_rgba8(14, 14, 18, 255);
+
     let mut pal = match coat {
         Coat::Black => Palette {
             fur: Color::from_rgba8(10, 10, 12, 255),
             rim: Color::from_rgba8(64, 64, 70, 255),
             stripe: None,
             patch: None,
-            eye_ring: Color::from_rgba8(242, 192, 54, 255),
-            eye_fill: Color::from_rgba8(10, 10, 12, 255),
-            eye_pupil: Color::from_rgba8(10, 10, 12, 255),
+            eye_ring_l: eye_ring,
+            eye_ring_r: eye_ring,
+            eye_fill,
+            eye_pupil,
             sticker: Color::from_rgba8(246, 246, 243, 255),
             is_ring_eye: true,
-            custom_eye: None,
+            custom_eye_l: None,
+            custom_eye_r: None,
         },
         Coat::Orange => Palette {
             fur: Color::from_rgba8(238, 142, 53, 255),
             rim: Color::from_rgba8(186, 92, 26, 255),
             stripe: Some(Color::from_rgba8(188, 90, 24, 255)),
             patch: None,
-            eye_ring: Color::from_rgba8(255, 255, 255, 255),
-            eye_fill: Color::from_rgba8(255, 255, 255, 255),
-            eye_pupil: Color::from_rgba8(20, 18, 18, 255),
+            eye_ring_l: eye_ring,
+            eye_ring_r: eye_ring,
+            eye_fill,
+            eye_pupil,
             sticker: Color::from_rgba8(246, 246, 243, 255),
-            is_ring_eye: false,
-            custom_eye: None,
+            is_ring_eye: true,
+            custom_eye_l: None,
+            custom_eye_r: None,
         },
         Coat::White => Palette {
             fur: Color::from_rgba8(248, 248, 250, 255),
             rim: Color::from_rgba8(188, 192, 204, 255),
             stripe: None,
             patch: None,
-            eye_ring: Color::from_rgba8(92, 178, 240, 255),
-            eye_fill: Color::from_rgba8(92, 178, 240, 255),
-            eye_pupil: Color::from_rgba8(20, 24, 32, 255),
+            eye_ring_l: eye_ring,
+            eye_ring_r: eye_ring,
+            eye_fill,
+            eye_pupil,
             sticker: Color::from_rgba8(44, 46, 54, 255),
-            is_ring_eye: false,
-            custom_eye: None,
+            is_ring_eye: true,
+            custom_eye_l: None,
+            custom_eye_r: None,
         },
         Coat::Calico => Palette {
             fur: Color::from_rgba8(248, 244, 236, 255),
             rim: Color::from_rgba8(178, 164, 150, 255),
             stripe: Some(Color::from_rgba8(234, 134, 48, 255)),
             patch: Some(Color::from_rgba8(32, 30, 34, 255)),
-            eye_ring: Color::from_rgba8(236, 184, 58, 255),
-            eye_fill: Color::from_rgba8(236, 184, 58, 255),
-            eye_pupil: Color::from_rgba8(18, 18, 20, 255),
+            eye_ring_l: eye_ring,
+            eye_ring_r: eye_ring,
+            eye_fill,
+            eye_pupil,
             sticker: Color::from_rgba8(44, 44, 50, 255),
-            is_ring_eye: false,
-            custom_eye: None,
+            is_ring_eye: true,
+            custom_eye_l: None,
+            custom_eye_r: None,
         },
         Coat::MaineCoon => Palette {
             fur: Color::from_rgba8(84, 98, 118, 255),
             rim: Color::from_rgba8(56, 68, 86, 255),
             stripe: Some(Color::from_rgba8(36, 44, 58, 255)),
             patch: Some(Color::from_rgba8(184, 194, 210, 255)),
-            eye_ring: Color::from_rgba8(22, 26, 34, 255),
-            eye_fill: Color::from_rgba8(154, 212, 74, 255),
-            eye_pupil: Color::from_rgba8(16, 18, 24, 255),
+            eye_ring_l: eye_ring,
+            eye_ring_r: eye_ring,
+            eye_fill,
+            eye_pupil,
             sticker: Color::from_rgba8(248, 248, 246, 255),
-            is_ring_eye: false,
-            custom_eye: None,
+            is_ring_eye: true,
+            custom_eye_l: None,
+            custom_eye_r: None,
         },
         Coat::MaineCoonRed => Palette {
             fur: Color::from_rgba8(214, 112, 48, 255),
             rim: Color::from_rgba8(156, 74, 30, 255),
             stripe: Some(Color::from_rgba8(112, 48, 22, 255)),
             patch: Some(Color::from_rgba8(252, 226, 184, 255)),
-            eye_ring: Color::from_rgba8(38, 20, 12, 255),
-            eye_fill: Color::from_rgba8(246, 188, 52, 255),
-            eye_pupil: Color::from_rgba8(24, 14, 10, 255),
+            eye_ring_l: eye_ring,
+            eye_ring_r: eye_ring,
+            eye_fill,
+            eye_pupil,
             sticker: Color::from_rgba8(248, 248, 246, 255),
-            is_ring_eye: false,
-            custom_eye: None,
+            is_ring_eye: true,
+            custom_eye_l: None,
+            custom_eye_r: None,
         },
     };
 
@@ -178,9 +197,6 @@ pub(super) fn palette_for(coat: Coat, app: &AppearanceConfig) -> Palette {
             );
             pal.sticker = Color::from_rgba8(246, 246, 243, 255);
         }
-        if pal.is_ring_eye {
-            pal.eye_fill = pal.fur;
-        }
     }
 
     if let Some([r, g, b]) = app.colors.stripe {
@@ -191,17 +207,16 @@ pub(super) fn palette_for(coat: Coat, app: &AppearanceConfig) -> Palette {
         pal.patch = Some(Color::from_rgba8(r, g, b, 255));
     }
 
-    if let Some([r, g, b]) = app.colors.eye {
+    if let Some([r, g, b]) = app.colors.eye_l {
         let ec = Color::from_rgba8(r, g, b, 255);
-        pal.custom_eye = Some(ec);
-        if pal.is_ring_eye {
-            pal.eye_ring = ec;
-        } else {
-            pal.eye_fill = ec;
-            if !coat.is_maine_coon() {
-                pal.eye_ring = ec;
-            }
-        }
+        pal.custom_eye_l = Some(ec);
+        pal.eye_ring_l = ec;
+    }
+
+    if let Some([r, g, b]) = app.colors.eye_r {
+        let ec = Color::from_rgba8(r, g, b, 255);
+        pal.custom_eye_r = Some(ec);
+        pal.eye_ring_r = ec;
     }
 
     pal
@@ -325,9 +340,12 @@ pub fn render_cat_with_appearance(
     if !pose.fx_skids.is_empty() {
         draw_skid_marks(pixmap, &pose.fx_skids, origin, s);
     }
-    // 1c. Straight corrugated-cardboard claw scratches left during Cardboard Drag mode
+    // 1c. Straight corrugated-cardboard claw scratches + settled floor paper crumbs
     if !pose.fx_scratches.is_empty() {
         draw_cardboard_scratches(pixmap, &pose.fx_scratches, origin, s);
+    }
+    if !pose.fx_crumbs.is_empty() {
+        draw_cardboard_crumbs(pixmap, &pose.fx_crumbs, false, origin, s);
     }
     // 1d. Upward takeoff puff & launch speed-lines on vertical LeapPounce
     if pose.fx_leap_puff > 0.04 {
@@ -462,7 +480,8 @@ pub fn render_cat_with_appearance(
     let bx1 = (max_x + pad).min(w).ceil();
     let by1 = (max_y + pad).min(h).ceil();
 
-    let step = 2.0_f32;
+    // Adaptive SDF marching-squares step keeps grid evaluation <1ms even at giant 1000%+ full-screen scale!
+    let step = (2.0 * (scale / 1.45).max(1.0)).clamp(2.0, 14.0);
     let gw = (((bx1 - bx0) / step).ceil() as usize + 2).max(4);
     let gh = (((by1 - by0) / step).ceil() as usize + 2).max(4);
 
@@ -472,6 +491,8 @@ pub fn render_cat_with_appearance(
     let k_tail = 4.0 * s;
 
     let mut field = vec![1000.0_f32; gw * gh];
+    let mut head_field = vec![1000.0_f32; gw * gh];
+    let mut body_only_field = vec![1000.0_f32; gw * gh];
     for gy in 0..gh {
         let py = by0 + gy as f32 * step;
         let row = gy * gw;
@@ -490,21 +511,21 @@ pub fn render_cat_with_appearance(
             }
             d_head = smin(d_head, d_ears, k_ear);
 
-            let mut d = smin(d_torso, d_head, k_head);
-
             let mut d_legs = 1000.0_f32;
             for c in &leg_caps {
                 d_legs = d_legs.min(c.dist(px, py));
             }
-            d = smin(d, d_legs, k_leg);
-
             let mut d_tail = 1000.0_f32;
             for c in &tail_caps {
                 d_tail = d_tail.min(c.dist(px, py));
             }
-            d = smin(d, d_tail, k_tail);
+
+            let d_body_only = smin(smin(d_torso, d_legs, k_leg), d_tail, k_tail);
+            let d = smin(smin(smin(d_torso, d_head, k_head), d_legs, k_leg), d_tail, k_tail);
 
             field[row + gx] = d;
+            head_field[row + gx] = d_head;
+            body_only_field[row + gx] = d_body_only;
         }
     }
 
@@ -527,8 +548,10 @@ pub fn render_cat_with_appearance(
     }
 
     let body_path = marching_squares_path(&field, gw, gh, bx0, by0, step, 0.0);
+    let head_path = marching_squares_path(&head_field, gw, gh, bx0, by0, step, 0.0);
+    let body_only_path = marching_squares_path(&body_only_field, gw, gh, bx0, by0, step, 0.0);
 
-    // Pass 2: 100% solid fur silhouette + clip mask
+    // Pass 2: 100% solid fur silhouette + exact outer clip mask
     let mut body_mask = Mask::new(pixmap.width(), pixmap.height());
     if let Some(ref bp) = body_path {
         let mut paint = Paint::default();
@@ -541,24 +564,95 @@ pub fn render_cat_with_appearance(
         }
     }
 
-    let mask_ref = body_mask.as_ref();
+    // Build solid head-only & torso-only sub-masks strictly intersected with `body_mask`
+    let mut head_mask = Mask::new(pixmap.width(), pixmap.height());
+    if let (Some(ref hp), Some(ref mut hm), Some(ref bm)) = (&head_path, &mut head_mask, &body_mask) {
+        hm.fill_path(hp, FillRule::Winding, true, Transform::identity());
+        for (h_px, &b_px) in hm.data_mut().iter_mut().zip(bm.data().iter()) {
+            *h_px = ((*h_px as u16 * b_px as u16) / 255) as u8;
+        }
+    }
+    let mut body_only_mask = Mask::new(pixmap.width(), pixmap.height());
+    if let (Some(ref bop), Some(ref mut bom), Some(ref bm)) =
+        (&body_only_path, &mut body_only_mask, &body_mask)
+    {
+        bom.fill_path(bop, FillRule::Winding, true, Transform::identity());
+        for (o_px, &b_px) in bom.data_mut().iter_mut().zip(bm.data().iter()) {
+            *o_px = ((*o_px as u16 * b_px as u16) / 255) as u8;
+        }
+    }
 
-    // Pass 3: Clipped coat markings
-    draw_coat_markings(
-        pixmap,
-        pose,
-        coat,
-        &pal,
-        &spine_p,
-        head_p,
-        &ear_l_p,
-        &ear_r_p,
-        &tail_p,
-        &leg_proj,
-        origin,
-        s,
-        mask_ref,
-    );
+    let mask_ref = body_mask.as_ref();
+    let head_mask_ref = head_mask.as_ref().or(mask_ref);
+    let body_only_mask_ref = body_only_mask.as_ref().or(mask_ref);
+
+    // Pass 3: TRUE 3D PAINTER'S DEPTH LAYERING (100% eliminates translucent "jelly" overlap!)
+    // - Front / 3/4 / Side view (`head_in_front`): Body markings -> SOLID OPAQUE HEAD -> Head markings
+    // - Rear view (`!head_in_front`): Head markings -> SOLID OPAQUE TORSO/LEGS/TAIL -> Body markings
+    let head_in_front = head_p.depth >= spine_p[2].depth - 2.5 || pose.roll_blend > 0.35;
+    let mut fur_paint = Paint::default();
+    fur_paint.set_color(pal.fur);
+    fur_paint.anti_alias = true;
+
+    if head_in_front {
+        draw_body_markings(
+            pixmap,
+            pose,
+            coat,
+            &pal,
+            &spine_p,
+            head_p,
+            &tail_p,
+            &leg_proj,
+            origin,
+            s,
+            mask_ref,
+        );
+        // Solid opaque head volume completely occludes all torso stripes, calico back patches, and chest bib!
+        if let Some(ref hp) = head_path {
+            pixmap.fill_path(hp, &fur_paint, FillRule::Winding, Transform::identity(), mask_ref);
+        }
+        draw_head_markings(
+            pixmap,
+            pose,
+            coat,
+            &pal,
+            &ear_l_p,
+            &ear_r_p,
+            origin,
+            s,
+            head_mask_ref,
+        );
+    } else {
+        draw_head_markings(
+            pixmap,
+            pose,
+            coat,
+            &pal,
+            &ear_l_p,
+            &ear_r_p,
+            origin,
+            s,
+            head_mask_ref,
+        );
+        // Solid opaque torso/legs/tail occludes back of head in rear-facing views!
+        if let Some(ref bop) = body_only_path {
+            pixmap.fill_path(bop, &fur_paint, FillRule::Winding, Transform::identity(), mask_ref);
+        }
+        draw_body_markings(
+            pixmap,
+            pose,
+            coat,
+            &pal,
+            &spine_p,
+            head_p,
+            &tail_p,
+            &leg_proj,
+            origin,
+            s,
+            body_only_mask_ref,
+        );
+    }
 
     // Pass 4: Internal depth rims
     draw_subtle_rims(pixmap, pose, &pal, &spine_p, head_p, &tail_p, &leg_proj, s, mask_ref);
@@ -566,8 +660,11 @@ pub fn render_cat_with_appearance(
     // Pass 5: Eyes & mouth (supports all 3 customizable EyeStyle variants!)
     draw_face(pixmap, pose, coat, appearance.eye_style, &pal, origin, s, mask_ref);
 
-    // Pass 6: Effects
+    // Pass 6: Effects + airborne flying cardboard paper shreds popping out over the front claws!
     draw_fx(pixmap, pose, &spine_p, origin, s, mask_ref);
+    if !pose.fx_crumbs.is_empty() {
+        draw_cardboard_crumbs(pixmap, &pose.fx_crumbs, true, origin, s);
+    }
 
     if !yarn_behind {
         if let Some((yw, angle, alpha, cat_yaw)) = pose.fx_yarn {

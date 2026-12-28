@@ -1,6 +1,8 @@
 use std::f32::consts::PI;
 
+#[cfg(windows)]
 use windows::core::PCWSTR;
+#[cfg(windows)]
 use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
 
 use crate::species::SoundCue;
@@ -14,6 +16,8 @@ pub(super) struct SoundBank {
     purr: Vec<u8>,
     paw_tap: Vec<u8>,
     chirp: Vec<u8>,
+    #[cfg(target_os = "macos")]
+    active_sound: std::cell::Cell<*mut std::ffi::c_void>,
 }
 
 impl SoundBank {
@@ -24,6 +28,8 @@ impl SoundBank {
             purr: build_purr_wav(),
             paw_tap: build_paw_tap_wav(),
             chirp: build_chirp_wav(),
+            #[cfg(target_os = "macos")]
+            active_sound: std::cell::Cell::new(std::ptr::null_mut()),
         }
     }
 
@@ -40,6 +46,7 @@ impl SoundBank {
         if buf.len() < 44 {
             return;
         }
+        #[cfg(windows)]
         unsafe {
             // `SND_MEMORY | SND_ASYNC | SND_NODEFAULT`: plays directly from our static-lived heap buffer
             // without blocking the 60 FPS animation loop or ever falling back to Windows system ding.
@@ -49,20 +56,92 @@ impl SoundBank {
                 SND_MEMORY | SND_ASYNC | SND_NODEFAULT,
             );
         }
+        #[cfg(target_os = "macos")]
+        {
+            self.stop();
+            let snd = unsafe { macos_play_wav(buf) };
+            self.active_sound.set(snd);
+        }
     }
 
     pub fn stop(&self) {
+        #[cfg(windows)]
         unsafe {
             let _ = PlaySoundW(PCWSTR::null(), None, SND_ASYNC);
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let prev = self.active_sound.replace(std::ptr::null_mut());
+            if !prev.is_null() {
+                unsafe { macos_stop_and_release_sound(prev) };
+            }
         }
     }
 }
 
 impl Drop for SoundBank {
     fn drop(&mut self) {
-        // Ensure Windows audio thread releases our WAV memory buffers before they are freed!
         self.stop();
     }
+}
+
+#[cfg(target_os = "macos")]
+unsafe fn macos_play_wav(wav: &[u8]) -> *mut std::ffi::c_void {
+    use std::ffi::c_void;
+    #[link(name = "objc")]
+    extern "C" {
+        fn objc_getClass(name: *const i8) -> *mut c_void;
+        fn sel_registerName(name: *const i8) -> *mut c_void;
+        fn objc_msgSend();
+    }
+    let cls_data = objc_getClass(b"NSData\0".as_ptr() as *const i8);
+    let cls_sound = objc_getClass(b"NSSound\0".as_ptr() as *const i8);
+    if cls_data.is_null() || cls_sound.is_null() {
+        return std::ptr::null_mut();
+    }
+    let fn_data: extern "C" fn(*mut c_void, *mut c_void, *const c_void, usize) -> *mut c_void =
+        std::mem::transmute(objc_msgSend as *const ());
+    let fn_alloc: extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void =
+        std::mem::transmute(objc_msgSend as *const ());
+    let fn_init: extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> *mut c_void =
+        std::mem::transmute(objc_msgSend as *const ());
+    let fn_play: extern "C" fn(*mut c_void, *mut c_void) -> bool =
+        std::mem::transmute(objc_msgSend as *const ());
+
+    let sel_data = sel_registerName(b"dataWithBytes:length:\0".as_ptr() as *const i8);
+    let sel_alloc = sel_registerName(b"alloc\0".as_ptr() as *const i8);
+    let sel_init = sel_registerName(b"initWithData:\0".as_ptr() as *const i8);
+    let sel_play = sel_registerName(b"play\0".as_ptr() as *const i8);
+
+    let ns_data = fn_data(cls_data, sel_data, wav.as_ptr() as *const c_void, wav.len());
+    if ns_data.is_null() {
+        return std::ptr::null_mut();
+    }
+    let raw = fn_alloc(cls_sound, sel_alloc);
+    if raw.is_null() {
+        return std::ptr::null_mut();
+    }
+    let snd = fn_init(raw, sel_init, ns_data);
+    if !snd.is_null() {
+        let _ = fn_play(snd, sel_play);
+    }
+    snd
+}
+
+#[cfg(target_os = "macos")]
+unsafe fn macos_stop_and_release_sound(snd: *mut std::ffi::c_void) {
+    use std::ffi::c_void;
+    #[link(name = "objc")]
+    extern "C" {
+        fn sel_registerName(name: *const i8) -> *mut c_void;
+        fn objc_msgSend();
+    }
+    let fn_stop: extern "C" fn(*mut c_void, *mut c_void) -> bool =
+        std::mem::transmute(objc_msgSend as *const ());
+    let fn_rel: extern "C" fn(*mut c_void, *mut c_void) =
+        std::mem::transmute(objc_msgSend as *const ());
+    let _ = fn_stop(snd, sel_registerName(b"stop\0".as_ptr() as *const i8));
+    fn_rel(snd, sel_registerName(b"release\0".as_ptr() as *const i8));
 }
 
 fn encode_wav_i16(samples: &[i16]) -> Vec<u8> {

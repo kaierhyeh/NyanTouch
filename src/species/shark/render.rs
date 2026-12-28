@@ -11,7 +11,7 @@ use crate::render::sdf::{
 };
 use crate::render::shadow::{draw_dynamic_planar_shadow, project_to_floor};
 
-use super::{SharkEyeMode, SharkRigPose};
+use super::{SharkEyeMode, SharkRigPose, SharkVariant};
 
 /// Shark signature color palette: crisp die-cut sticker contrast on BOTH white & dark desktops.
 struct SharkPalette {
@@ -24,32 +24,90 @@ struct SharkPalette {
     sticker: Color,
     gill: Color,
     eye_dark: Color,
+    eye_stroke: Color,
     blush: Color,
     mouth_dark: Color,
     tongue: Color,
     teeth: Color,
 }
 
-impl Default for SharkPalette {
-    fn default() -> Self {
-        Self {
-            // Slate ocean-blue / blue-grey dorsal coat (#4E789C)
-            dorsal: Color::from_rgba8(78, 120, 156, 255),
-            dorsal_deep: Color::from_rgba8(60, 96, 130, 255),
-            dorsal_hi: Color::from_rgba8(94, 138, 174, 255),
-            // Crisp 100%-opaque creamy-white belly (#F4F7FA)
-            belly: Color::from_rgba8(244, 247, 250, 255),
-            belly_shade: Color::from_rgba8(224, 232, 240, 255),
-            // Crisp dark marine-ink contour so the sticker pops on pure white AND dark charcoal
-            ink: Color::from_rgba8(28, 42, 58, 255),
-            // Pure die-cut white sticker border
-            sticker: Color::from_rgba8(250, 251, 252, 255),
-            gill: Color::from_rgba8(42, 68, 94, 225),
-            eye_dark: Color::from_rgba8(20, 28, 40, 255),
-            blush: Color::from_rgba8(244, 142, 158, 165),
-            mouth_dark: Color::from_rgba8(152, 38, 60, 255),
-            tongue: Color::from_rgba8(242, 132, 152, 255),
-            teeth: Color::from_rgba8(255, 255, 255, 255),
+impl SharkPalette {
+    fn for_variant(variant: SharkVariant) -> Self {
+        match variant {
+            SharkVariant::Classic => Self {
+                // Slate ocean-blue / blue-grey dorsal coat (#4E789C)
+                dorsal: Color::from_rgba8(78, 120, 156, 255),
+                dorsal_deep: Color::from_rgba8(60, 96, 130, 255),
+                dorsal_hi: Color::from_rgba8(99, 146, 184, 255),
+                // Crisp 100%-opaque creamy-white belly (#F4F7FA)
+                belly: Color::from_rgba8(244, 247, 250, 255),
+                belly_shade: Color::from_rgba8(220, 229, 239, 255),
+                // Crisp dark marine-ink contour so the sticker pops on pure white AND dark charcoal
+                ink: Color::from_rgba8(28, 42, 58, 255),
+                sticker: Color::from_rgba8(250, 251, 252, 255),
+                gill: Color::from_rgba8(42, 68, 94, 220),
+                eye_dark: Color::from_rgba8(20, 28, 40, 255),
+                eye_stroke: Color::from_rgba8(20, 28, 40, 255),
+                blush: Color::from_rgba8(244, 142, 158, 165),
+                mouth_dark: Color::from_rgba8(152, 38, 60, 255),
+                tongue: Color::from_rgba8(242, 132, 152, 255),
+                teeth: Color::from_rgba8(255, 255, 255, 255),
+            },
+            SharkVariant::Hammerhead => Self {
+                // Warm olive-slate blue-grey dorsal coat (#5A7C8E)
+                dorsal: Color::from_rgba8(90, 124, 142, 255),
+                dorsal_deep: Color::from_rgba8(69, 100, 116, 255),
+                dorsal_hi: Color::from_rgba8(116, 152, 170, 255),
+                // Creamy belly (#F5F6F2)
+                belly: Color::from_rgba8(245, 246, 242, 255),
+                belly_shade: Color::from_rgba8(223, 227, 221, 255),
+                ink: Color::from_rgba8(33, 50, 60, 255),
+                sticker: Color::from_rgba8(250, 251, 252, 255),
+                gill: Color::from_rgba8(50, 78, 92, 220),
+                eye_dark: Color::from_rgba8(20, 28, 36, 255),
+                eye_stroke: Color::from_rgba8(20, 28, 36, 255),
+                blush: Color::from_rgba8(244, 148, 158, 165),
+                mouth_dark: Color::from_rgba8(152, 38, 60, 255),
+                tongue: Color::from_rgba8(242, 132, 152, 255),
+                teeth: Color::from_rgba8(255, 255, 255, 255),
+            },
+            SharkVariant::WhaleShark => Self {
+                // Deep oceanic indigo-slate dorsal coat (#3A5B7C)
+                dorsal: Color::from_rgba8(58, 91, 124, 255),
+                dorsal_deep: Color::from_rgba8(42, 69, 98, 255),
+                dorsal_hi: Color::from_rgba8(78, 116, 154, 255),
+                // Snowy belly (#F5F8FB)
+                belly: Color::from_rgba8(245, 248, 251, 255),
+                belly_shade: Color::from_rgba8(221, 230, 240, 255),
+                ink: Color::from_rgba8(24, 39, 56, 255),
+                sticker: Color::from_rgba8(250, 251, 252, 255),
+                gill: Color::from_rgba8(34, 60, 86, 215),
+                eye_dark: Color::from_rgba8(18, 26, 38, 255),
+                eye_stroke: Color::from_rgba8(18, 26, 38, 255),
+                blush: Color::from_rgba8(242, 142, 160, 165),
+                mouth_dark: Color::from_rgba8(142, 40, 66, 255),
+                tongue: Color::from_rgba8(236, 130, 154, 255),
+                teeth: Color::from_rgba8(255, 255, 255, 255),
+            },
+            SharkVariant::Orca => Self {
+                // Glossy jet-black body (#1C212A)
+                dorsal: Color::from_rgba8(28, 33, 42, 255),
+                dorsal_deep: Color::from_rgba8(18, 22, 30, 255),
+                dorsal_hi: Color::from_rgba8(58, 70, 90, 255),
+                // Pure snowy-white chin/throat/belly (#FAFCFF)
+                belly: Color::from_rgba8(250, 252, 255, 255),
+                belly_shade: Color::from_rgba8(224, 230, 238, 255),
+                ink: Color::from_rgba8(14, 18, 24, 255),
+                sticker: Color::from_rgba8(255, 255, 255, 255),
+                gill: Color::from_rgba8(28, 33, 42, 0),
+                eye_dark: Color::from_rgba8(10, 13, 18, 255),
+                // Pale silver-white eye stroke so Blink/Happy/Sleep/Dizzy shine clearly on jet-black!
+                eye_stroke: Color::from_rgba8(238, 243, 250, 255),
+                blush: Color::from_rgba8(244, 134, 154, 175),
+                mouth_dark: Color::from_rgba8(150, 36, 60, 255),
+                tongue: Color::from_rgba8(240, 130, 152, 255),
+                teeth: Color::from_rgba8(255, 255, 255, 255),
+            },
         }
     }
 }
@@ -76,7 +134,7 @@ fn view_dir() -> Vec3 {
 
 /// Projects the 3D shark skeleton onto floor XZ capsules and draws the shared dynamic planar shadow.
 fn draw_shark_dynamic_shadow(pixmap: &mut Pixmap, pose: &SharkRigPose, origin: Vec2, s: f32) {
-    let mut caps: Vec<TaperCapsule> = Vec::with_capacity(20);
+    let mut caps: Vec<TaperCapsule> = Vec::with_capacity(26);
 
     for i in 0..pose.spine.len() - 1 {
         let (ax, az, ha) = project_to_floor(pose.spine[i]);
@@ -90,6 +148,22 @@ fn draw_shark_dynamic_shadow(pixmap: &mut Pixmap, pose: &SharkRigPose, origin: V
             bx,
             by: bz,
             rb: pose.spine_radii[i + 1] * 0.98 * att_b,
+        });
+    }
+
+    // Variant head anatomy (Hammerhead T-shaped cephalofoil, WhaleShark broad snout) casts its own shadow!
+    for hc in &pose.head_caps {
+        let (ax, az, ha) = project_to_floor(hc.a);
+        let (bx, bz, hb) = project_to_floor(hc.b);
+        let att_a = 1.0 / (1.0 + ha * 0.013);
+        let att_b = 1.0 / (1.0 + hb * 0.013);
+        caps.push(TaperCapsule {
+            ax,
+            ay: az,
+            ra: hc.ra * 0.96 * att_a,
+            bx,
+            by: bz,
+            rb: hc.rb * 0.96 * att_b,
         });
     }
 
@@ -141,105 +215,48 @@ fn draw_shark_dynamic_shadow(pixmap: &mut Pixmap, pose: &SharkRigPose, origin: V
     draw_dynamic_planar_shadow(pixmap, &caps, &[], origin, s, pose.shadow_scale);
 }
 
-/// Draws soft concentric water ripple rings layered over the dynamic planar shadow during dorsal-fin cruising.
+/// Draws smooth 60 FPS movement-triggered water ripple rings anchored where the cruising dorsal fin moved.
 fn draw_water_ripples(pixmap: &mut Pixmap, pose: &SharkRigPose, origin: Vec2, s: f32) {
-    if pose.submerge < 0.05 {
+    if pose.ripples.is_empty() {
         return;
     }
-    let a_master = ((pose.submerge - 0.05) / 0.95).clamp(0.0, 1.0);
     let sin_e = ELEVATION_RAD.sin();
 
-    // Water surface center tracks the submerged shark's dorsal region (blended with orbit ripple center)
-    let dorsal_water_p = project(
-        Vec3::new(
-            lerp(pose.ripple_center.x, pose.spine[3].x, 0.85),
-            pose.water_y,
-            lerp(pose.ripple_center.z, pose.spine[3].z, 0.85),
-        ),
-        origin,
-        s,
-    );
-
-    // Subtle cool ocean-teal water reflection pool under the circling fin
-    fill_ellipse_rot(
-        pixmap,
-        dorsal_water_p.x,
-        dorsal_water_p.y + 1.5 * s,
-        36.0 * s,
-        36.0 * s * sin_e * 1.15,
-        0.0,
-        rgba_clamped(0.32, 0.64, 0.82, 0.16 * a_master),
-        None,
-    );
-    fill_ellipse_rot(
-        pixmap,
-        dorsal_water_p.x,
-        dorsal_water_p.y + 1.2 * s,
-        22.0 * s,
-        22.0 * s * sin_e * 1.15,
-        0.0,
-        rgba_clamped(0.42, 0.75, 0.92, 0.18 * a_master),
-        None,
-    );
-
-    // 4 expanding concentric elliptical water ripple rings (outer aqua + inner crisp foam glint)
-    let phase_base = pose.fx_phase * 0.55;
-    for i in 0..4 {
-        let cycle = (phase_base + i as f32 * 0.25).fract();
-        let rx = lerp(12.0, 56.0, cycle) * s;
-        let ry = rx * sin_e * 1.18;
-        let fade = (cycle / 0.18).min(1.0) * (1.0 - cycle).powf(1.25);
-        let alpha = fade * 0.56 * a_master;
-        if alpha > 0.02 {
-            // Soft ocean-blue outer ripple ring (visible on pure white)
-            stroke_ellipse_rot(
-                pixmap,
-                dorsal_water_p.x,
-                dorsal_water_p.y + 1.5 * s,
-                rx,
-                ry,
-                0.0,
-                (2.2 - cycle * 0.9) * s,
-                rgba_clamped(0.34, 0.66, 0.86, alpha * 0.95),
-            );
-            // Crisp white foam glint slightly inside (visible on dark charcoal)
-            stroke_ellipse_rot(
-                pixmap,
-                dorsal_water_p.x,
-                dorsal_water_p.y + 1.0 * s,
-                (rx - 1.3 * s).max(2.0),
-                (ry - 0.6 * s).max(1.0),
-                0.0,
-                (1.15 - cycle * 0.4) * s,
-                rgba_clamped(0.95, 0.98, 1.0, alpha * 0.85),
-            );
+    for rip in &pose.ripples {
+        let alpha = (rip.alpha * 0.62).clamp(0.0, 1.0);
+        if alpha <= 0.02 {
+            continue;
         }
-    }
-
-    // Secondary smaller concentric ripple around the slicing upper tail fin tip
-    let tail_water_p = project(
-        Vec3::new(pose.caudal[2].x, pose.water_y, pose.caudal[2].z),
-        origin,
-        s,
-    );
-    for i in 0..2 {
-        let cycle = (phase_base + 0.15 + i as f32 * 0.5).fract();
-        let rx = lerp(5.5, 22.0, cycle) * s;
+        let p = project(
+            Vec3::new(rip.world_xz.x, pose.water_y, rip.world_xz.y),
+            origin,
+            s,
+        );
+        let rx = lerp(9.0, 44.0, rip.progress) * s;
         let ry = rx * sin_e * 1.18;
-        let fade = (cycle / 0.2).min(1.0) * (1.0 - cycle);
-        let alpha = fade * 0.45 * a_master;
-        if alpha > 0.02 {
-            stroke_ellipse_rot(
-                pixmap,
-                tail_water_p.x,
-                tail_water_p.y + 1.2 * s,
-                rx,
-                ry,
-                0.0,
-                1.45 * s,
-                rgba_clamped(0.38, 0.70, 0.88, alpha),
-            );
-        }
+
+        // Soft ocean-blue outer ripple ring (visible on pure white)
+        stroke_ellipse_rot(
+            pixmap,
+            p.x,
+            p.y + 1.5 * s,
+            rx,
+            ry,
+            0.0,
+            (2.1 - rip.progress * 0.9) * s,
+            rgba_clamped(0.34, 0.66, 0.86, alpha * 0.95),
+        );
+        // Crisp white foam glint slightly inside (visible on dark charcoal)
+        stroke_ellipse_rot(
+            pixmap,
+            p.x,
+            p.y + 1.0 * s,
+            (rx - 1.3 * s).max(2.0),
+            (ry - 0.6 * s).max(1.0),
+            0.0,
+            (1.1 - rip.progress * 0.4) * s,
+            rgba_clamped(0.95, 0.98, 1.0, alpha * 0.85),
+        );
     }
 }
 
@@ -304,7 +321,288 @@ fn draw_waterline_foam(pixmap: &mut Pixmap, pose: &SharkRigPose, origin: Vec2, s
     );
 }
 
-/// Draws the 100%-opaque creamy-white belly countershading clipped inside the SDF mask,
+/// Samples an interpolated 3D position and radius along the 8-node spine (`t` in `0.0..=7.0`).
+fn sample_spine(pose: &SharkRigPose, t: f32) -> (Vec3, f32) {
+    let clamped = t.clamp(0.0, 7.0);
+    let idx = (clamped.floor() as usize).min(6);
+    let frac = clamped - idx as f32;
+    let p = pose.spine[idx].lerp(pose.spine[idx + 1], frac);
+    let r = lerp(pose.spine_radii[idx], pose.spine_radii[idx + 1], frac);
+    (p, r)
+}
+
+/// Draws Whale Shark's iconic crisp creamy-white polka dots & subtle pale grid lines in 3D surface space
+/// across the back, flanks, dorsal fin, and pectoral fins (clipped cleanly to `body_mask`).
+fn draw_whale_shark_markings(
+    pixmap: &mut Pixmap,
+    pose: &SharkRigPose,
+    origin: Vec2,
+    s: f32,
+    body_mask: Option<&Mask>,
+) {
+    let vdir = view_dir();
+    let proj = |p: Vec3| project(p, origin, s);
+    let rot = |v: Vec3| v.rotate_x(pose.roll).rotate_z(pose.pitch).rotate_y(pose.yaw);
+    let up_w = rot(Vec3::new(0.0, 1.0, 0.0));
+    let right_w = rot(Vec3::new(0.0, 0.0, 1.0));
+
+    let grid_col = Color::from_rgba8(186, 214, 236, 128);
+    let dot_col = Color::from_rgba8(248, 246, 236, 245);
+
+    // 7 cleanly spaced longitudinal stations from brow to tail x 5 dorsal angular rows
+    const T_STATIONS: [f32; 7] = [0.55, 1.35, 2.20, 3.05, 3.90, 4.80, 5.70];
+    const ANGS: [f32; 5] = [-0.92, -0.46, 0.0, 0.46, 0.92];
+
+    let mut grid_pts: [[Option<(f32, f32, f32, f32)>; 5]; 7] = [[None; 5]; 7];
+    for (ti, &ts) in T_STATIONS.iter().enumerate() {
+        let (center, rad) = sample_spine(pose, ts);
+        for (ai, &ang) in ANGS.iter().enumerate() {
+            let (sa, ca) = ang.sin_cos();
+            let n_w = up_w.scale(ca).add(right_w.scale(sa)).normalized();
+            let facing = n_w.dot(vdir);
+            if facing > 0.14 {
+                let wp = center.add(n_w.scale(rad * 0.92));
+                let sp = proj(wp);
+                grid_pts[ti][ai] = Some((sp.x, sp.y, facing, rad));
+            }
+        }
+    }
+
+    // 1. Subtle pale checkerboard grid lines (transverse ribs + longitudinal stripes)
+    let grid_w = 0.80 * s;
+    for ti in 0..7 {
+        for ai in 0..4 {
+            if let (Some(a), Some(b)) = (grid_pts[ti][ai], grid_pts[ti][ai + 1]) {
+                stroke_line_masked(pixmap, a.0, a.1, b.0, b.1, grid_w, grid_col, body_mask);
+            }
+        }
+    }
+    for ti in 0..6 {
+        for ai in 0..5 {
+            if let (Some(a), Some(b)) = (grid_pts[ti][ai], grid_pts[ti + 1][ai]) {
+                stroke_line_masked(pixmap, a.0, a.1, b.0, b.1, grid_w, grid_col, body_mask);
+            }
+        }
+    }
+
+    // 2. Crisp, well-spaced creamy-white polka dots at grid intersections (zero overlapping clutter!)
+    for ti in 0..7 {
+        for ai in 0..5 {
+            if let Some((px, py, facing, rad)) = grid_pts[ti][ai] {
+                let base_r = (0.72 + rad * 0.044) * s * if (ti + ai) % 2 == 0 { 1.08 } else { 0.84 };
+                let rx = base_r;
+                let ry = (base_r * (0.52 + 0.48 * facing)).max(0.55 * s);
+                fill_ellipse_rot(pixmap, px, py, rx, ry, 0.0, dot_col, body_mask);
+            }
+        }
+    }
+
+    // Subtle smaller accent dots centered in alternating cells
+    for ti in 0..6 {
+        let ts = 0.5 * (T_STATIONS[ti] + T_STATIONS[ti + 1]);
+        let (center, rad) = sample_spine(pose, ts);
+        let row_angs: &[f32] = if ti % 2 == 0 {
+            &[-0.69, 0.0, 0.69]
+        } else {
+            &[-0.24, 0.24]
+        };
+        for &ang in row_angs {
+            let (sa, ca) = ang.sin_cos();
+            let n_w = up_w.scale(ca).add(right_w.scale(sa)).normalized();
+            let facing = n_w.dot(vdir);
+            if facing > 0.24 {
+                let sp = proj(center.add(n_w.scale(rad * 0.92)));
+                let r = (0.58 + rad * 0.032) * s;
+                fill_ellipse_rot(
+                    pixmap,
+                    sp.x,
+                    sp.y,
+                    r,
+                    (r * (0.54 + 0.46 * facing)).max(0.48 * s),
+                    0.0,
+                    dot_col,
+                    body_mask,
+                );
+            }
+        }
+    }
+
+    // 3. Crisp creamy polka dots on the dorsal fin!
+    let dorsal_spots = [
+        pose.dorsal[0].lerp(pose.dorsal[1], 0.52).lerp(pose.dorsal[4], 0.28),
+        pose.dorsal[1].lerp(pose.dorsal[3], 0.45),
+        pose.dorsal[1].lerp(pose.dorsal[2], 0.48).lerp(pose.dorsal[3], 0.24),
+        pose.dorsal[3].lerp(pose.dorsal[4], 0.44),
+    ];
+    for (idx, &wp) in dorsal_spots.iter().enumerate() {
+        let sp = proj(wp);
+        let r = if idx == 2 { 0.95 * s } else { 1.15 * s };
+        fill_ellipse_rot(pixmap, sp.x, sp.y, r, r, 0.0, dot_col, body_mask);
+    }
+
+    // 4. Tiny crisp creamy dots on upper surface of pectoral fins when dorsal side is visible
+    if up_w.dot(vdir) > -0.10 {
+        for pec in [&pose.pec_l, &pose.pec_r] {
+            for &(u, v, r_mul) in &[(0.45_f32, 0.25_f32, 1.05_f32), (0.72, 0.15, 0.85), (0.28, 0.55, 0.95)] {
+                let p_edge = pec[0].lerp(pec[2], u);
+                let wp = p_edge.lerp(pec[3], v);
+                let sp = proj(wp);
+                fill_ellipse_rot(pixmap, sp.x, sp.y, r_mul * s, r_mul * 0.85 * s, 0.0, dot_col, body_mask);
+            }
+        }
+    }
+}
+
+/// Draws Orca's iconic soft pale silver-grey saddle patch behind the dorsal fin across the upper back.
+fn draw_orca_saddle_patch(
+    pixmap: &mut Pixmap,
+    pose: &SharkRigPose,
+    origin: Vec2,
+    s: f32,
+    body_mask: Option<&Mask>,
+) {
+    let vdir = view_dir();
+    let proj = |p: Vec3| project(p, origin, s);
+    let rot = |v: Vec3| v.rotate_x(pose.roll).rotate_z(pose.pitch).rotate_y(pose.yaw);
+    let up_w = rot(Vec3::new(0.0, 1.0, 0.0));
+    let right_w = rot(Vec3::new(0.0, 0.0, 1.0));
+
+    let saddle_col = Color::from_rgba8(146, 158, 174, 215);
+    let saddle_hi = Color::from_rgba8(178, 188, 202, 155);
+
+    // Smooth teardrop-shaped saddle wrapping gently behind the dorsal fin (`t = 3.3 .. 4.9`)
+    let stations: [(f32, f32); 5] = [
+        (3.30, 0.42),
+        (3.68, 0.78),
+        (4.10, 0.86),
+        (4.52, 0.62),
+        (4.92, 0.28),
+    ];
+    let mut left_pts: Vec<(f32, f32)> = Vec::with_capacity(5);
+    let mut right_pts: Vec<(f32, f32)> = Vec::with_capacity(5);
+    for &(ts, span) in &stations {
+        let (center, rad) = sample_spine(pose, ts);
+        let mut ring_vis: Vec<(f32, f32)> = Vec::with_capacity(7);
+        for k in 0..7 {
+            let frac = (k as f32 / 6.0) * 2.0 - 1.0;
+            let ang = frac * span;
+            let (sa, ca) = ang.sin_cos();
+            let n_w = up_w.scale(ca).add(right_w.scale(sa)).normalized();
+            if n_w.dot(vdir) > -0.05 {
+                let sp = proj(center.add(n_w.scale(rad * 0.94)));
+                ring_vis.push((sp.x, sp.y));
+            }
+        }
+        if ring_vis.len() >= 2 {
+            left_pts.push(ring_vis[0]);
+            right_pts.push(*ring_vis.last().unwrap());
+        }
+    }
+
+    if left_pts.len() >= 2 {
+        let mut pb = PathBuilder::new();
+        pb.move_to(left_pts[0].0, left_pts[0].1);
+        for i in 1..left_pts.len() {
+            let prev = left_pts[i - 1];
+            let curr = left_pts[i];
+            pb.quad_to(prev.0, prev.1, 0.5 * (prev.0 + curr.0), 0.5 * (prev.1 + curr.1));
+        }
+        let lt = *left_pts.last().unwrap();
+        let rb = *right_pts.last().unwrap();
+        pb.line_to(lt.0, lt.1);
+        pb.line_to(rb.0, rb.1);
+        for i in (0..right_pts.len() - 1).rev() {
+            let prev = right_pts[i + 1];
+            let curr = right_pts[i];
+            pb.quad_to(prev.0, prev.1, 0.5 * (prev.0 + curr.0), 0.5 * (prev.1 + curr.1));
+        }
+        pb.line_to(right_pts[0].0, right_pts[0].1);
+        pb.close();
+
+        if let Some(path) = pb.finish() {
+            let mut paint = Paint::default();
+            paint.set_color(saddle_col);
+            paint.anti_alias = true;
+            pixmap.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), body_mask);
+        }
+    }
+
+    if up_w.dot(vdir) > 0.12 {
+        let (c_a, r_a) = sample_spine(pose, 3.85);
+        let (c_b, r_b) = sample_spine(pose, 4.45);
+        let p_a = proj(c_a.add(up_w.scale(r_a * 0.88)));
+        let p_b = proj(c_b.add(up_w.scale(r_b * 0.88)));
+        stroke_line_masked(pixmap, p_a.x, p_a.y, p_b.x, p_b.y, 2.1 * s, saddle_hi, body_mask);
+    }
+}
+
+/// Draws Orca's iconic crisp pure-white oval eye patch behind & slightly above each eye,
+/// plus the bold snowy-white rear flank blaze sweeping up onto the sides behind the pectoral fins!
+fn draw_orca_eye_patches_and_flank_blaze(
+    pixmap: &mut Pixmap,
+    pose: &SharkRigPose,
+    pal: &SharkPalette,
+    origin: Vec2,
+    s: f32,
+    body_mask: Option<&Mask>,
+) {
+    let vdir = view_dir();
+    let proj = |p: Vec3| project(p, origin, s);
+    let rot_body = |v: Vec3| v.rotate_x(pose.roll).rotate_z(pose.pitch).rotate_y(pose.yaw);
+    let rot_head = |v: Vec3| v.rotate_x(pose.roll).rotate_z(pose.head_pitch).rotate_y(pose.head_yaw);
+
+    // 1. Sweeping pure-white rear flank blaze (`spine[3.8]` -> `spine[5.2]` curving smoothly upward-back)
+    let fwd_b = rot_body(Vec3::new(1.0, 0.0, 0.0));
+    let up_b = rot_body(Vec3::new(0.0, 1.0, 0.0));
+    let (flank_c, flank_r) = sample_spine(pose, 4.45);
+    for side in [-1.0_f32, 1.0_f32] {
+        let n_w = rot_body(Vec3::new(-0.08, -0.06, side)).normalized();
+        let facing = n_w.dot(vdir);
+        if facing <= 0.22 {
+            continue;
+        }
+        let center_w = flank_c.add(n_w.scale(flank_r * 0.88));
+        let cp = proj(center_w);
+        // Swoop backward and upward toward the dorsal tail side
+        let axis_w = fwd_b.scale(-1.0).add(up_b.scale(0.42)).normalized();
+        let ap = proj(center_w.add(axis_w.scale(6.0)));
+        let tilt = (ap.y - cp.y).atan2(ap.x - cp.x);
+        let axis_len = ((ap.x - cp.x).hypot(ap.y - cp.y) / (6.0 * s)).clamp(0.30, 1.0);
+        let rx = 7.4 * s * axis_len;
+        let ry = 2.75 * s * (0.45 + 0.55 * facing);
+        fill_ellipse_rot(pixmap, cp.x, cp.y, rx, ry, tilt, pal.belly, body_mask);
+    }
+
+    if pose.submerge > 0.55 {
+        return;
+    }
+
+    // 2. Iconic crisp pure-white oval eye patch behind & slightly above each eye!
+    let patch_anchor = pose.spine[1].lerp(pose.spine[2], 0.42);
+    let patch_r = lerp(pose.spine_radii[1], pose.spine_radii[2], 0.42);
+    let fwd_h = rot_head(Vec3::new(1.0, 0.0, 0.0));
+    let up_h = rot_head(Vec3::new(0.0, 1.0, 0.0));
+
+    for side in [-1.0_f32, 1.0_f32] {
+        let local_n = Vec3::new(0.08, 0.36, side * 0.93).normalized();
+        let world_n = rot_head(local_n).normalized();
+        let facing = world_n.dot(vdir);
+        if facing <= 0.18 {
+            continue;
+        }
+        let center_w = patch_anchor.add(world_n.scale(patch_r * 0.88));
+        let cp = proj(center_w);
+        let axis_w = fwd_h.scale(-1.0).add(up_h.scale(0.16)).normalized();
+        let ap = proj(center_w.add(axis_w.scale(5.0)));
+        let tilt = (ap.y - cp.y).atan2(ap.x - cp.x);
+        let axis_len = ((ap.x - cp.x).hypot(ap.y - cp.y) / (5.0 * s)).clamp(0.28, 1.0);
+        let rx = 5.4 * s * axis_len;
+        let ry = 2.35 * s * (0.48 + 0.52 * facing);
+        fill_ellipse_rot(pixmap, cp.x, cp.y, rx, ry, tilt, pal.belly, body_mask);
+    }
+}
+
+/// Draws the 100%-opaque creamy-white belly countershading + variant dorsal markings clipped inside the SDF mask,
 /// accurately transforming in 3D across all yaws AND full 360° barrel rolls (`rotate_x`).
 fn draw_belly_and_shading(
     pixmap: &mut Pixmap,
@@ -324,7 +622,7 @@ fn draw_belly_and_shading(
     let right_w = rot(Vec3::new(0.0, 0.0, 1.0));
     let belly_w = up_w.scale(-1.0);
 
-    // 1. Subtle deeper ocean-blue dorsal ridge shading on upper back
+    // 1. Subtle deeper dorsal ridge shading & glossy highlight on upper back
     let dorsal_facing = up_w.dot(vdir);
     if dorsal_facing > -0.45 {
         for i in 0..pose.spine.len() - 1 {
@@ -344,23 +642,50 @@ fn draw_belly_and_shading(
             );
         }
         // Soft curved specular sheen high along the rounded upper flank
-        let h0 = proj(pose.spine[1].add(up_w.scale(pose.spine_radii[1] * 0.42)));
-        let h1 = proj(pose.spine[3].add(up_w.scale(pose.spine_radii[3] * 0.44)));
+        let h0 = proj(pose.spine[1].add(up_w.scale(pose.spine_radii[1] * 0.44)));
+        let h1 = proj(pose.spine[3].add(up_w.scale(pose.spine_radii[3] * 0.46)));
         let h2 = proj(pose.spine[5].add(up_w.scale(pose.spine_radii[5] * 0.36)));
+        let hi_w = if pose.variant == SharkVariant::Orca {
+            2.9 * s
+        } else {
+            2.4 * s
+        };
         stroke_quad_masked(
             pixmap,
             (h0.x, h0.y),
             (h1.x, h1.y),
             (h2.x, h2.y),
-            2.4 * s,
+            hi_w,
             pal.dorsal_hi,
             body_mask,
         );
+
+        // Orca glossy sheen on the tall dramatic black dorsal fin
+        if pose.variant == SharkVariant::Orca {
+            let d0 = proj(pose.dorsal[0].lerp(pose.dorsal[1], 0.45));
+            let d1 = proj(pose.dorsal[1].lerp(pose.dorsal[2], 0.55));
+            stroke_line_masked(pixmap, d0.x, d0.y, d1.x, d1.y, 1.9 * s, pal.dorsal_hi, body_mask);
+        }
+
+        // Hammerhead dorsal sheen along the top of the T-shaped cephalofoil
+        if let Some((h_pts, h_r)) = pose.hammer {
+            let hl = proj(h_pts[0].add(up_w.scale(h_r[0] * 0.36)));
+            let hc = proj(h_pts[2].add(up_w.scale(h_r[2] * 0.42)));
+            let hr = proj(h_pts[4].add(up_w.scale(h_r[4] * 0.36)));
+            stroke_quad_masked(pixmap, (hl.x, hl.y), (hc.x, hc.y), (hr.x, hr.y), 2.0 * s, pal.dorsal_hi, body_mask);
+        }
+    }
+
+    // 1b. Variant dorsal coat markings (drawn BEFORE the white belly so they stay strictly on the dorsal coat!)
+    match pose.variant {
+        SharkVariant::WhaleShark => draw_whale_shark_markings(pixmap, pose, origin, s, body_mask),
+        SharkVariant::Orca => draw_orca_saddle_patch(pixmap, pose, origin, s, body_mask),
+        SharkVariant::Classic | SharkVariant::Hammerhead => {}
     }
 
     // 2. When barrel-rolled belly-up (belly facing viewer), tint underside of pectoral fins creamy-white!
     let belly_view = belly_w.dot(vdir);
-    if belly_view > 0.18 {
+    if belly_view > 0.18 && pose.variant != SharkVariant::Orca {
         for pec in [&pose.pec_l, &pose.pec_r] {
             let p0 = proj(pec[0]);
             let p1 = proj(pec[1]);
@@ -381,13 +706,40 @@ fn draw_belly_and_shading(
         }
     }
 
+    // 2b. Hammerhead smooth ventral countershading across the lower underside of the T-shaped cephalofoil!
+    if let Some((h_pts, h_r)) = pose.hammer {
+        if belly_view > -0.25 {
+            let mut hb_top: Vec<(f32, f32)> = Vec::with_capacity(5);
+            let mut hb_bot: Vec<(f32, f32)> = Vec::with_capacity(5);
+            for i in 0..5 {
+                let p_u = proj(h_pts[i].add(belly_w.scale(h_r[i] * 0.52)));
+                let p_b = proj(h_pts[i].add(belly_w.scale(h_r[i] * 1.18)));
+                hb_top.push((p_u.x, p_u.y));
+                hb_bot.push((p_b.x, p_b.y));
+            }
+            let mut pb = PathBuilder::new();
+            pb.move_to(hb_top[0].0, hb_top[0].1);
+            for p in &hb_top[1..] {
+                pb.line_to(p.0, p.1);
+            }
+            for p in hb_bot.iter().rev() {
+                pb.line_to(p.0, p.1);
+            }
+            pb.close();
+            if let Some(path) = pb.finish() {
+                let mut paint = Paint::default();
+                paint.set_color(pal.belly);
+                paint.anti_alias = true;
+                pixmap.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), body_mask);
+            }
+        }
+    }
+
     // 3. Seamless single-polygon 100%-opaque creamy-white belly silhouette (ZERO internal grid seams!)
-    // Sample 9 angular stations across the ventral hemisphere [-1.38..+1.38 rad] for each spine ring,
-    // determine the visible ventral boundary arc, and emit ONE single closed smooth Path clipped to body_mask.
-    // In front-facing upright views, rear spine rings lie behind the head in 3D depth, so cap to front rings
-    // so rear belly NEVER paints over the blue forehead!
+    // In straight-ahead front upright view (`head_fwd_view > 0.78`), cap to front rings so rear belly
+    // never paints over the forehead — without any harsh forehead cover ellipse!
     let head_fwd_view = rot(Vec3::new(1.0, 0.0, 0.0)).dot(vdir);
-    let front_upright = head_fwd_view > 0.55 && belly_view < 0.20;
+    let front_upright = head_fwd_view > 0.78 && belly_view < 0.20;
     let max_belly_ring = if front_upright { 2 } else { 8 };
 
     const N_ANG: usize = 9;
@@ -398,24 +750,48 @@ fn draw_belly_and_shading(
 
     for i in 0..max_belly_ring {
         let r = pose.spine_radii[i];
-        let lateral_scale = if i == 0 {
-            0.90
-        } else if i <= 3 {
-            1.02
-        } else if i <= 5 {
-            0.92
-        } else {
-            0.74
+        let base_ang = match pose.variant {
+            // Orca: crisp snowy chin/throat/belly swooping dramatically UP onto the rear flanks (`i = 4..5`)!
+            SharkVariant::Orca => match i {
+                0 => 0.72,
+                1 => 1.04,
+                2 => 1.02,
+                3 => 1.06,
+                4 => 1.40, // iconic white rear flank blaze!
+                5 => 1.46,
+                6 => 0.68,
+                _ => 0.45,
+            },
+            SharkVariant::WhaleShark => match i {
+                0 => 0.90,
+                1 => 1.08,
+                2..=3 => 1.12,
+                4..=5 => 1.02,
+                _ => 0.78,
+            },
+            SharkVariant::Hammerhead => match i {
+                0 => 0.80,
+                1 => 1.04,
+                2..=3 => 1.14,
+                4..=5 => 1.02,
+                _ => 0.78,
+            },
+            SharkVariant::Classic => match i {
+                0 => 0.70, // sleek pointed nose tip stays blue on top, creamy underneath
+                1 => 1.04, // cleanly below eye & gills
+                2..=3 => 1.15,
+                4..=5 => 1.04,
+                _ => 0.78,
+            },
         };
 
         let mut vis_pts: Vec<(f32, f32)> = Vec::with_capacity(N_ANG);
         for k in 0..N_ANG {
             let frac = (k as f32 / (N_ANG - 1) as f32) * 2.0 - 1.0; // -1.0 .. +1.0
-            let eff_ang = frac * 1.38 * lateral_scale;
+            let eff_ang = frac * base_ang;
             let (sa, ca) = eff_ang.sin_cos();
-            // Push ventral bottom slightly outward (1.22x at bottom, 1.02x at lateral flanks) so it fills
-            // cleanly to the SDF mask edge with zero blue fringe!
-            let boost = lerp(1.22, 1.02, frac.abs().powf(1.4));
+            // Push ventral bottom slightly outward so it fills cleanly to the SDF mask edge with zero blue fringe!
+            let boost = lerp(1.24, 1.02, frac.abs().powf(1.4));
             let dir_w = belly_w.scale(ca).add(right_w.scale(sa)).normalized();
             if dir_w.dot(vdir) > -0.18 {
                 let wp = pose.spine[i].add(dir_w.scale(r * boost));
@@ -437,14 +813,12 @@ fn draw_belly_and_shading(
 
     if top_edge.len() >= 2 {
         let mut pb = PathBuilder::new();
-        // Start along snout cap (if present) or first top_edge point
         if snout_cap_pts.len() >= 2 {
             pb.move_to(snout_cap_pts[0].0, snout_cap_pts[0].1);
         } else {
             pb.move_to(top_edge[0].0, top_edge[0].1);
         }
 
-        // Trace left/upper ventral edge smoothly from snout -> tail
         for idx in 1..top_edge.len() {
             let prev = top_edge[idx - 1];
             let curr = top_edge[idx];
@@ -455,12 +829,10 @@ fn draw_belly_and_shading(
         let last_top = *top_edge.last().unwrap();
         pb.line_to(last_top.0, last_top.1);
 
-        // Bridge smoothly across tail ventral arc
         for p in tail_cap_pts.iter().skip(1) {
             pb.line_to(p.0, p.1);
         }
 
-        // Trace right/lower ventral edge smoothly from tail -> snout
         let last_bot = *bot_edge.last().unwrap();
         pb.line_to(last_bot.0, last_bot.1);
         for idx in (0..bot_edge.len() - 1).rev() {
@@ -472,7 +844,6 @@ fn draw_belly_and_shading(
         }
         pb.line_to(bot_edge[0].0, bot_edge[0].1);
 
-        // Bridge smoothly across snout chin arc back to start
         for p in snout_cap_pts.iter().rev().skip(1) {
             pb.line_to(p.0, p.1);
         }
@@ -486,47 +857,28 @@ fn draw_belly_and_shading(
         }
     }
 
-    // Soft rounded creamy chin cap under snout (spine[0]) when snout/belly is visible
+    // Soft creamy lower-jaw / chin cap tucked cleanly beneath the snout (never bulging over the pointed nose!)
     let snout_dir = rot(Vec3::new(1.0, -0.35, 0.0)).normalized();
     if snout_dir.dot(vdir) > -0.10 || belly_view > 0.05 {
-        let chin_p = proj(pose.spine[0].add(belly_w.scale(pose.spine_radii[0] * 0.62)));
+        let chin_anchor = pose.spine[0].lerp(pose.spine[1], 0.40);
+        let chin_r = lerp(pose.spine_radii[0], pose.spine_radii[1], 0.40);
+        let chin_p = proj(chin_anchor.add(belly_w.scale(chin_r * 0.78)));
+        let rx_mul = if pose.variant == SharkVariant::WhaleShark { 1.25 } else { 0.85 };
         fill_ellipse_rot(
             pixmap,
             chin_p.x,
             chin_p.y,
-            pose.spine_radii[0] * 1.12 * s,
-            pose.spine_radii[0] * 0.82 * s,
+            chin_r * rx_mul * s,
+            chin_r * 0.56 * s,
             0.0,
             pal.belly,
             body_mask,
         );
     }
 
-    // In front-facing upright views, ensure the rounded slate-blue upper snout/forehead sits cleanly
-    // in front of any rear ventral geometry!
-    if front_upright {
-        let brow_p = proj(pose.spine[1].add(up_w.scale(pose.spine_radii[1] * 0.36)));
-        fill_ellipse_rot(
-            pixmap,
-            brow_p.x,
-            brow_p.y,
-            pose.spine_radii[1] * 0.96 * s,
-            pose.spine_radii[1] * 0.72 * s,
-            0.0,
-            pal.dorsal,
-            body_mask,
-        );
-        let crown_p = proj(pose.spine[1].add(up_w.scale(pose.spine_radii[1] * 0.56)));
-        fill_ellipse_rot(
-            pixmap,
-            crown_p.x,
-            crown_p.y,
-            pose.spine_radii[1] * 0.72 * s,
-            pose.spine_radii[1] * 0.42 * s,
-            0.0,
-            pal.dorsal_deep,
-            body_mask,
-        );
+    // Orca iconic pure-white oval eye patch + sweeping rear flank blaze (drawn cleanly over black & belly!)
+    if pose.variant == SharkVariant::Orca {
+        draw_orca_eye_patches_and_flank_blaze(pixmap, pose, pal, origin, s, body_mask);
     }
 
     // Subtle plump tummy center contour accent on belly-up barrel roll
@@ -596,65 +948,93 @@ fn draw_shark_face_and_gills(
     let rot_body = |v: Vec3| v.rotate_x(pose.roll).rotate_z(pose.pitch).rotate_y(pose.yaw);
     let rot_head = |v: Vec3| v.rotate_x(pose.roll).rotate_z(pose.head_pitch).rotate_y(pose.head_yaw);
 
-    // 1. Subtle 3 curved gill slits on visible cheek (between spine[1] and spine[2])
+    // 1. Subtle 3 curved gill slits on visible cheek (between spine[1] and spine[2], behind mouth!)
+    // Skipped for Orca (marine mammal without gills).
     let up_w = rot_body(Vec3::new(0.0, 1.0, 0.0));
     let fwd_w = rot_body(Vec3::new(1.0, 0.0, 0.0));
-    for side in [-1.0_f32, 1.0_f32] {
-        let cheek_n = rot_body(Vec3::new(0.18, 0.05, side)).normalized();
-        let facing = cheek_n.dot(vdir);
-        if facing > 0.24 {
-            let anchor = pose.spine[1].lerp(pose.spine[2], 0.52);
-            let r_cheek = lerp(pose.spine_radii[1], pose.spine_radii[2], 0.52) * 0.90;
-            for g in 0..3 {
-                let offset_x = (1.0 - g as f32) * 2.55;
-                let center = anchor
-                    .add(fwd_w.scale(offset_x))
-                    .add(cheek_n.scale(r_cheek))
-                    .add(up_w.scale(0.3));
-                let top = proj(center.add(up_w.scale(2.55)));
-                let mid = proj(center.add(fwd_w.scale(-0.95)));
-                let bot = proj(center.add(up_w.scale(-2.35)));
-                stroke_quad_masked(
-                    pixmap,
-                    (top.x, top.y),
-                    (mid.x, mid.y),
-                    (bot.x, bot.y),
-                    1.15 * s * facing.clamp(0.65, 1.0),
-                    pal.gill,
-                    body_mask,
-                );
+    if pose.variant != SharkVariant::Orca {
+        for side in [-1.0_f32, 1.0_f32] {
+            let cheek_n = rot_body(Vec3::new(0.14, 0.08, side)).normalized();
+            let facing = cheek_n.dot(vdir);
+            if facing > 0.24 {
+                let anchor = pose.spine[1].lerp(pose.spine[2], 0.64);
+                let r_cheek = lerp(pose.spine_radii[1], pose.spine_radii[2], 0.64) * 0.88;
+                for g in 0..3 {
+                    let offset_x = (1.0 - g as f32) * 2.45;
+                    let center = anchor
+                        .add(fwd_w.scale(offset_x))
+                        .add(cheek_n.scale(r_cheek))
+                        .add(up_w.scale(0.55));
+                    let top = proj(center.add(up_w.scale(2.45)));
+                    let mid = proj(center.add(fwd_w.scale(-0.90)));
+                    let bot = proj(center.add(up_w.scale(-2.15)));
+                    stroke_quad_masked(
+                        pixmap,
+                        (top.x, top.y),
+                        (mid.x, mid.y),
+                        (bot.x, bot.y),
+                        1.10 * s * facing.clamp(0.65, 1.0),
+                        pal.gill,
+                        body_mask,
+                    );
+                }
             }
         }
     }
 
-    // 2. Cute expressive NyanTouch sticker eyes on head (spine[1])
-    // Placed back on the plump blue cheek behind the snout (eye_az = 1.00, eye_el = 0.24).
+    // 2. Cute expressive NyanTouch sticker eyes (variant-specific anatomical placement!)
     // Strict head-forward + surface-normal facing checks guarantee eyes NEVER show on back/3/4-back views!
     let head_center = pose.spine[1];
-    let head_r = pose.spine_radii[1];
     let snout_fwd = rot_head(Vec3::new(1.0, 0.0, 0.0));
     let head_fwd_facing = snout_fwd.dot(vdir);
-    let eye_el = 0.24_f32;
-    let eye_az = 1.00_f32;
 
     if head_fwd_facing > -0.22 {
         for side in [-1.0_f32, 1.0_f32] {
-            let local_n = Vec3::new(
-                eye_el.cos() * eye_az.cos(),
-                eye_el.sin(),
-                side * eye_el.cos() * eye_az.sin(),
-            );
-            let world_n = rot_head(local_n).normalized();
+            let (eye_world, world_n, base_rx, base_ry) = match (pose.variant, pose.hammer) {
+                (SharkVariant::Hammerhead, Some((h_pts, h_r))) => {
+                    // Perched cleanly on the olive-slate outer left & right tips of the T-shaped hammer!
+                    let tip_idx = if side < 0.0 { 0 } else { 4 };
+                    let local_n = Vec3::new(0.58, 0.42, side * 0.70).normalized();
+                    let wn = rot_head(local_n).normalized();
+                    let ew = h_pts[tip_idx].add(wn.scale(h_r[tip_idx] * 0.22));
+                    (ew, wn, 2.55, 2.95)
+                }
+                (SharkVariant::WhaleShark, _) => {
+                    // Wide-set on the outer corners of the broad gently-flattened snout!
+                    let eye_anchor = pose.spine[1].lerp(pose.spine[0], 0.56);
+                    let local_n = Vec3::new(0.38, 0.26, side * 0.89).normalized();
+                    let wn = rot_head(local_n).normalized();
+                    let ew = eye_anchor.add(rot_head(Vec3::new(0.8, 1.9, side * 7.8)));
+                    (ew, wn, 2.80, 3.15)
+                }
+                _ => {
+                    // Classic & Orca: tucked cleanly on upper-mid cheek behind the sleek pointed snout,
+                    // well above the white belly boundary!
+                    let eye_anchor = pose.spine[1].lerp(pose.spine[0], 0.22);
+                    let r_anchor = lerp(pose.spine_radii[1], pose.spine_radii[0], 0.22);
+                    let eye_el = 0.36_f32;
+                    let eye_az = 1.06_f32;
+                    let local_n = Vec3::new(
+                        eye_el.cos() * eye_az.cos(),
+                        eye_el.sin(),
+                        side * eye_el.cos() * eye_az.sin(),
+                    );
+                    let wn = rot_head(local_n).normalized();
+                    let ew = eye_anchor.add(wn.scale(r_anchor * 0.84));
+                    (ew, wn, 2.95, 3.40)
+                }
+            };
+
             let facing = world_n.dot(vdir);
-            if facing <= 0.22 {
+            let min_facing = if pose.variant == SharkVariant::Hammerhead { 0.16 } else { 0.22 };
+            if facing <= min_facing {
                 continue;
             }
 
-            let eye_world = head_center.add(world_n.scale(head_r * 0.80));
             let ep = proj(eye_world);
-            let foreshorten = facing.clamp(0.45, 1.0);
-            let rx = 3.10 * s * foreshorten;
-            let ry = 3.55 * s;
+            let foreshorten = facing.clamp(0.48, 1.0);
+            let rx = base_rx * s * foreshorten;
+            let ry = base_ry * s;
 
             // Screen-space tilt tracks shark's up vector so eyes roll naturally during barrel rolls
             let up_pt = proj(eye_world.add(rot_head(Vec3::new(0.0, 4.0, 0.0))));
@@ -664,20 +1044,34 @@ fn draw_shark_face_and_gills(
 
             match pose.eye_mode {
                 SharkEyeMode::Open => {
+                    // On glossy jet-black Orca, give a subtle slate-silver outer rim so the eye reads crisply!
+                    if pose.variant == SharkVariant::Orca {
+                        fill_ellipse_rot(
+                            pixmap,
+                            ep.x,
+                            ep.y,
+                            rx + 0.55 * s,
+                            ry + 0.55 * s,
+                            eye_tilt,
+                            Color::from_rgba8(72, 84, 102, 210),
+                            body_mask,
+                        );
+                    }
                     fill_ellipse_rot(pixmap, ep.x, ep.y, rx, ry, eye_tilt, pal.eye_dark, body_mask);
                     let (st, ct) = eye_tilt.sin_cos();
-                    let lx = -rx * 0.26 + pose.eye_look.x * 0.32 * s * foreshorten;
-                    let ly = -ry * 0.28 + pose.eye_look.y * 0.22 * s;
+                    let lx = -rx * 0.26 + pose.eye_look.x * 0.30 * s * foreshorten;
+                    let ly = -ry * 0.28 + pose.eye_look.y * 0.20 * s;
                     let hx = ep.x + lx * ct - ly * st;
                     let hy = ep.y + lx * st + ly * ct;
+                    let hi_scale = if pose.variant == SharkVariant::Orca { 1.28 } else { 1.16 };
                     fill_ellipse_rot(
                         pixmap,
                         hx,
                         hy,
-                        (1.18 * s * foreshorten.sqrt()).max(0.75 * s),
-                        1.18 * s,
+                        (hi_scale * s * foreshorten.sqrt()).max(0.75 * s),
+                        hi_scale * s,
                         eye_tilt,
-                        Color::from_rgba8(255, 255, 255, 245),
+                        Color::from_rgba8(255, 255, 255, 250),
                         body_mask,
                     );
                     let sx = ep.x + (rx * 0.24) * ct - (ry * 0.28) * st;
@@ -686,10 +1080,10 @@ fn draw_shark_face_and_gills(
                         pixmap,
                         sx,
                         sy,
-                        0.55 * s,
-                        0.55 * s,
+                        0.58 * s,
+                        0.58 * s,
                         eye_tilt,
-                        Color::from_rgba8(255, 255, 255, 200),
+                        Color::from_rgba8(255, 255, 255, 215),
                         body_mask,
                     );
                 }
@@ -702,7 +1096,7 @@ fn draw_shark_face_and_gills(
                         rot2(0.0, 1.9 * s),
                         rot2(rx * 0.95, -0.2 * s),
                         1.75 * s,
-                        pal.eye_dark,
+                        pal.eye_stroke,
                         body_mask,
                     );
                 }
@@ -715,7 +1109,7 @@ fn draw_shark_face_and_gills(
                         rot2(0.0, -3.1 * s),
                         rot2(rx * 1.05, 1.1 * s),
                         2.05 * s,
-                        pal.eye_dark,
+                        pal.eye_stroke,
                         body_mask,
                     );
                 }
@@ -730,7 +1124,7 @@ fn draw_shark_face_and_gills(
                         ep.x + ca * r,
                         ep.y + sa * r,
                         1.65 * s,
-                        pal.eye_dark,
+                        pal.eye_stroke,
                         body_mask,
                     );
                     stroke_line_masked(
@@ -740,19 +1134,15 @@ fn draw_shark_face_and_gills(
                         ep.x - sa * r,
                         ep.y + ca * r,
                         1.65 * s,
-                        pal.eye_dark,
+                        pal.eye_stroke,
                         body_mask,
                     );
                 }
             }
 
-            // Cute soft cheek blush below eye when happy / biting / barrel-rolling
+            // Cute soft cheek blush just below eye when happy / biting / barrel-rolling
             if pose.blush > 0.08 && facing > 0.30 {
-                let blush_world = head_center.add(
-                    rot_head(Vec3::new(0.28, -0.10, side * 0.92))
-                        .normalized()
-                        .scale(head_r * 0.82),
-                );
+                let blush_world = eye_world.add(rot_head(Vec3::new(-0.3, -2.5, 0.0)));
                 let bp = proj(blush_world);
                 let col = rgba_clamped(
                     pal.blush.red(),
@@ -764,8 +1154,8 @@ fn draw_shark_face_and_gills(
                     pixmap,
                     bp.x,
                     bp.y,
-                    2.7 * s * foreshorten,
-                    1.5 * s,
+                    2.5 * s * foreshorten,
+                    1.35 * s,
                     eye_tilt,
                     col,
                     body_mask,
@@ -774,37 +1164,71 @@ fn draw_shark_face_and_gills(
         }
     }
 
-    // 3. Mouth: either subtle cute shark smile (closed) OR wide playful open-mouth bite with pink interior & tidy teeth!
+    // 3. Mouth: anchored cleanly in 3D on the ventral recess of the snout (`spine[0]`..`spine[1]`),
+    // forward of the gills and cleanly tucked beneath the overhanging pointed nose!
+    // Strictly front-hemisphere culled so it NEVER appears on back views.
     let mouth_facing = head_fwd_facing;
 
-    // Visible from front, 3/4 front, and side views; hidden on back/3/4-back views!
-    if mouth_facing > -0.26 {
+    if mouth_facing > -0.20 {
+        // Head-relative screen-down direction so smile bows & teeth stay accurate even during 180° barrel rolls!
+        let hc_p = proj(head_center);
+        let hd_p = proj(head_center.add(rot_head(Vec3::new(0.0, -4.0, 0.0))));
+        let ddx = hd_p.x - hc_p.x;
+        let ddy = hd_p.y - hc_p.y;
+        let dlen = ddx.hypot(ddy).max(1e-4);
+        let down_2d = (ddx / dlen, ddy / dlen);
+
         let open = pose.mouth_open;
         if open <= 0.08 {
-            // Subtle playful shark grin curve underneath snout
-            let m_center = head_center.add(rot_head(Vec3::new(4.2, -4.0, 0.0)));
-            let m_l = proj(head_center.add(rot_head(Vec3::new(1.2, -3.5, -5.8))));
-            let m_mid = proj(m_center);
-            let m_r = proj(head_center.add(rot_head(Vec3::new(1.2, -3.5, 5.8))));
+            // Variant-tuned 3D ventral snout recess mouth anchors (cleanly ahead of gills!)
+            let (m_tip_3d, m_l_3d, m_r_3d) = match pose.variant {
+                SharkVariant::WhaleShark => (
+                    // Iconic wide terminal front-facing gentle Whale Shark smile!
+                    pose.spine[0].add(rot_head(Vec3::new(3.1, -2.1, 0.0))),
+                    pose.spine[0].add(rot_head(Vec3::new(-0.6, -2.3, -7.2))),
+                    pose.spine[0].add(rot_head(Vec3::new(-0.6, -2.3, 7.2))),
+                ),
+                SharkVariant::Hammerhead => (
+                    // Tucked cleanly on the ventral snout recess just behind the hammer bridge
+                    head_center.add(rot_head(Vec3::new(6.8, -2.5, 0.0))),
+                    head_center.add(rot_head(Vec3::new(2.4, -3.1, -4.3))),
+                    head_center.add(rot_head(Vec3::new(2.4, -3.1, 4.3))),
+                ),
+                SharkVariant::Classic | SharkVariant::Orca => (
+                    // Tucked cleanly beneath the sleek overhanging pointed snout, well forward of the gills!
+                    head_center.add(rot_head(Vec3::new(7.4, -2.0, 0.0))),
+                    head_center.add(rot_head(Vec3::new(2.2, -3.0, -4.4))),
+                    head_center.add(rot_head(Vec3::new(2.2, -3.0, 4.4))),
+                ),
+            };
 
-            if mouth_facing > 0.35 {
-                // Front / 3/4 view cute grin
+            let m_mid = proj(m_tip_3d);
+            let m_l = proj(m_l_3d);
+            let m_r = proj(m_r_3d);
+
+            if mouth_facing > 0.34 {
+                // Front / 3/4 view cute grin curving naturally along head-down
+                let bow = 1.25 * s;
                 stroke_quad_masked(
                     pixmap,
                     (m_l.x, m_l.y),
-                    (m_mid.x, m_mid.y + 1.3 * s),
+                    (m_mid.x + down_2d.0 * bow, m_mid.y + down_2d.1 * bow),
                     (m_r.x, m_r.y),
                     1.25 * s,
                     pal.ink,
                     body_mask,
                 );
             } else {
-                // Side view subtle grin from visible cheek corner toward snout tip
+                // Side view clean tucked grin from near mouth corner forward to ventral snout tip
                 let near_corner = if m_r.depth >= m_l.depth { m_r } else { m_l };
+                let bow = 1.05 * s;
                 stroke_quad_masked(
                     pixmap,
                     (near_corner.x, near_corner.y),
-                    ((near_corner.x + m_mid.x) * 0.5, (near_corner.y + m_mid.y) * 0.5 + 1.2 * s),
+                    (
+                        (near_corner.x + m_mid.x) * 0.5 + down_2d.0 * bow,
+                        (near_corner.y + m_mid.y) * 0.5 + down_2d.1 * bow,
+                    ),
                     (m_mid.x, m_mid.y),
                     1.25 * s,
                     pal.ink,
@@ -813,18 +1237,32 @@ fn draw_shark_face_and_gills(
             }
         } else {
             // WIDE PLAYFUL OPEN-MOUTH BITE CHOMP!
-            let u_front_3d = head_center.add(rot_head(Vec3::new(7.4, -1.2 + open * 1.6, 0.0)));
-            let l_front_3d = head_center.add(rot_head(Vec3::new(4.8, -5.6 - open * 6.8, 0.0)));
-            let m_left_3d = head_center.add(rot_head(Vec3::new(-0.4, -3.4, -8.2)));
-            let m_right_3d = head_center.add(rot_head(Vec3::new(-0.4, -3.4, 8.2)));
+            let (u_front_3d, l_front_3d, m_left_3d, m_right_3d) = match pose.variant {
+                SharkVariant::WhaleShark => (
+                    pose.spine[0].add(rot_head(Vec3::new(3.3, -0.8 + open * 1.4, 0.0))),
+                    pose.spine[0].add(rot_head(Vec3::new(1.2, -3.8 - open * 4.8, 0.0))),
+                    pose.spine[0].add(rot_head(Vec3::new(-1.4, -2.4, -7.8))),
+                    pose.spine[0].add(rot_head(Vec3::new(-1.4, -2.4, 7.8))),
+                ),
+                SharkVariant::Hammerhead => (
+                    head_center.add(rot_head(Vec3::new(7.4, -1.2 + open * 1.4, 0.0))),
+                    head_center.add(rot_head(Vec3::new(4.6, -4.2 - open * 4.8, 0.0))),
+                    head_center.add(rot_head(Vec3::new(1.6, -3.0, -5.0))),
+                    head_center.add(rot_head(Vec3::new(1.6, -3.0, 5.0))),
+                ),
+                SharkVariant::Classic | SharkVariant::Orca => (
+                    head_center.add(rot_head(Vec3::new(7.8, -2.3 + open * 0.35, 0.0))),
+                    head_center.add(rot_head(Vec3::new(4.8, -4.7 - open * 4.5, 0.0))),
+                    head_center.add(rot_head(Vec3::new(1.8, -3.7, -5.0))),
+                    head_center.add(rot_head(Vec3::new(1.8, -3.7, 5.0))),
+                ),
+            };
 
             let uf = proj(u_front_3d);
             let lf = proj(l_front_3d);
             let ml = proj(m_left_3d);
             let mr = proj(m_right_3d);
 
-            // In pure side profile, anchor the mouth hinge at the near cheek corner;
-            // in front/3/4 views, span full width between left & right mouth corners.
             let is_frontish = mouth_facing > 0.28;
             let (p_left, p_right) = if is_frontish {
                 (ml, mr)
@@ -833,21 +1271,33 @@ fn draw_shark_face_and_gills(
                 (hinge, uf)
             };
 
+            let u_ctrl_front = (uf.x - down_2d.0 * 1.1 * s, uf.y - down_2d.1 * 1.1 * s);
+            let l_ctrl_front = (lf.x + down_2d.0 * 1.6 * s, lf.y + down_2d.1 * 1.6 * s);
+            let mid_u_side = (
+                (p_left.x + uf.x) * 0.5 - down_2d.0 * 1.3 * s,
+                (p_left.y + uf.y) * 0.5 - down_2d.1 * 1.3 * s,
+            );
+            let mid_l_side = (
+                (p_left.x + lf.x) * 0.5 + down_2d.0 * 1.3 * s,
+                (p_left.y + lf.y) * 0.5 + down_2d.1 * 1.3 * s,
+            );
+
             let mut mpb = PathBuilder::new();
             if is_frontish {
                 mpb.move_to(p_left.x, p_left.y);
-                mpb.quad_to(uf.x, uf.y - 1.2 * s, p_right.x, p_right.y);
-                mpb.quad_to(lf.x, lf.y + 1.8 * s, p_left.x, p_left.y);
+                mpb.quad_to(u_ctrl_front.0, u_ctrl_front.1, p_right.x, p_right.y);
+                mpb.quad_to(l_ctrl_front.0, l_ctrl_front.1, p_left.x, p_left.y);
             } else {
-                // Iconic side-profile shark chomp wedge (hinge -> upper lip -> lower jaw -> hinge)
-                let mid_u_x = (p_left.x + uf.x) * 0.5;
-                let mid_u_y = (p_left.y + uf.y) * 0.5 - 1.5 * s;
-                let mid_l_x = (p_left.x + lf.x) * 0.5;
-                let mid_l_y = (p_left.y + lf.y) * 0.5 + 1.5 * s;
+                // Clean side-profile shark chomp wedge tucked neatly beneath the overhanging snout
                 mpb.move_to(p_left.x, p_left.y);
-                mpb.quad_to(mid_u_x, mid_u_y, uf.x, uf.y);
-                mpb.quad_to((uf.x + lf.x) * 0.5 + (uf.x - p_left.x) * 0.14, (uf.y + lf.y) * 0.5, lf.x, lf.y);
-                mpb.quad_to(mid_l_x, mid_l_y, p_left.x, p_left.y);
+                mpb.quad_to(mid_u_side.0, mid_u_side.1, uf.x, uf.y);
+                mpb.quad_to(
+                    (uf.x + lf.x) * 0.5 + (uf.x - p_left.x) * 0.12,
+                    (uf.y + lf.y) * 0.5,
+                    lf.x,
+                    lf.y,
+                );
+                mpb.quad_to(mid_l_side.0, mid_l_side.1, p_left.x, p_left.y);
             }
             mpb.close();
 
@@ -881,9 +1331,9 @@ fn draw_shark_face_and_gills(
                     let tongue_rx = if is_frontish {
                         (p_right.x - p_left.x).abs().max(6.0 * s) * 0.36
                     } else {
-                        (uf.x - p_left.x).abs().max(5.0 * s) * 0.42
+                        (uf.x - p_left.x).abs().max(5.0 * s) * 0.40
                     };
-                    let tongue_ry = (lf.y - uf.y).abs().max(3.5 * s) * 0.38;
+                    let tongue_ry = (lf.y - uf.y).abs().max(3.5 * s) * 0.36;
                     fill_ellipse_rot(
                         pixmap,
                         tongue_cx,
@@ -895,7 +1345,7 @@ fn draw_shark_face_and_gills(
                         Some(&mouth_mask),
                     );
 
-                    // Tidy white triangular shark teeth along upper & lower jaw!
+                    // Tidy white triangular shark teeth along upper & lower jaw (oriented along down_2d!)
                     let mut tooth_paint = Paint::default();
                     tooth_paint.set_color(pal.teeth);
                     tooth_paint.anti_alias = true;
@@ -908,66 +1358,49 @@ fn draw_shark_face_and_gills(
                         )
                     };
 
-                    let tooth_h = (2.7 * s * open).clamp(1.2 * s, 3.2 * s);
-                    let tooth_hw = 1.35 * s;
+                    // Perpendicular tangent to down_2d for tooth base width
+                    let side_2d = (-down_2d.1, down_2d.0);
+                    let tooth_scale = if pose.variant == SharkVariant::WhaleShark { 0.68 } else { 1.0 };
+                    let tooth_h = (2.55 * s * open * tooth_scale).clamp(1.1 * s, 3.0 * s);
+                    let tooth_hw = 1.30 * s * tooth_scale;
+
+                    let emit_tooth = |pm: &mut Pixmap, base: (f32, f32), dir_sign: f32, h_mul: f32, w_mul: f32| {
+                        let hw = tooth_hw * w_mul;
+                        let h = tooth_h * h_mul * dir_sign;
+                        let inset = -0.65 * s * dir_sign;
+                        let bx = base.0 + down_2d.0 * inset;
+                        let by = base.1 + down_2d.1 * inset;
+                        let mut tpb = PathBuilder::new();
+                        tpb.move_to(bx - side_2d.0 * hw, by - side_2d.1 * hw);
+                        tpb.line_to(bx + side_2d.0 * hw, by + side_2d.1 * hw);
+                        tpb.line_to(base.0 + down_2d.0 * h, base.1 + down_2d.1 * h);
+                        tpb.close();
+                        if let Some(tp) = tpb.finish() {
+                            pm.fill_path(&tp, &tooth_paint, FillRule::Winding, Transform::identity(), Some(&mouth_mask));
+                        }
+                    };
 
                     if is_frontish {
-                        let u_ctrl = (uf.x, uf.y - 1.2 * s);
-                        let l_ctrl = (lf.x, lf.y + 1.8 * s);
-                        // 4 tidy upper teeth pointing down
                         for idx in 0..4 {
                             let t = 0.20 + idx as f32 * 0.20;
-                            let base = eval_quad((p_left.x, p_left.y), u_ctrl, (p_right.x, p_right.y), t);
-                            let mut tpb = PathBuilder::new();
-                            tpb.move_to(base.0 - tooth_hw, base.1 - 0.8 * s);
-                            tpb.line_to(base.0 + tooth_hw, base.1 - 0.8 * s);
-                            tpb.line_to(base.0, base.1 + tooth_h);
-                            tpb.close();
-                            if let Some(tp) = tpb.finish() {
-                                pixmap.fill_path(&tp, &tooth_paint, FillRule::Winding, Transform::identity(), Some(&mouth_mask));
-                            }
+                            let base = eval_quad((p_left.x, p_left.y), u_ctrl_front, (p_right.x, p_right.y), t);
+                            emit_tooth(pixmap, base, 1.0, 1.0, 1.0);
                         }
-                        // 3 tidy lower teeth pointing up
                         for idx in 0..3 {
                             let t = 0.28 + idx as f32 * 0.22;
-                            let base = eval_quad((p_left.x, p_left.y), l_ctrl, (p_right.x, p_right.y), t);
-                            let mut tpb = PathBuilder::new();
-                            tpb.move_to(base.0 - tooth_hw * 0.9, base.1 + 0.8 * s);
-                            tpb.line_to(base.0 + tooth_hw * 0.9, base.1 + 0.8 * s);
-                            tpb.line_to(base.0, base.1 - tooth_h * 0.82);
-                            tpb.close();
-                            if let Some(tp) = tpb.finish() {
-                                pixmap.fill_path(&tp, &tooth_paint, FillRule::Winding, Transform::identity(), Some(&mouth_mask));
-                            }
+                            let base = eval_quad((p_left.x, p_left.y), l_ctrl_front, (p_right.x, p_right.y), t);
+                            emit_tooth(pixmap, base, -1.0, 0.82, 0.90);
                         }
                     } else {
-                        let mid_u = ((p_left.x + uf.x) * 0.5, (p_left.y + uf.y) * 0.5 - 1.5 * s);
-                        let mid_l = ((p_left.x + lf.x) * 0.5, (p_left.y + lf.y) * 0.5 + 1.5 * s);
-                        // 3 upper side teeth pointing down
                         for idx in 0..3 {
-                            let t = 0.28 + idx as f32 * 0.25;
-                            let base = eval_quad((p_left.x, p_left.y), mid_u, (uf.x, uf.y), t);
-                            let mut tpb = PathBuilder::new();
-                            tpb.move_to(base.0 - tooth_hw * 0.85, base.1 - 0.6 * s);
-                            tpb.line_to(base.0 + tooth_hw * 0.85, base.1 - 0.6 * s);
-                            tpb.line_to(base.0, base.1 + tooth_h * 0.92);
-                            tpb.close();
-                            if let Some(tp) = tpb.finish() {
-                                pixmap.fill_path(&tp, &tooth_paint, FillRule::Winding, Transform::identity(), Some(&mouth_mask));
-                            }
+                            let t = 0.26 + idx as f32 * 0.25;
+                            let base = eval_quad((p_left.x, p_left.y), mid_u_side, (uf.x, uf.y), t);
+                            emit_tooth(pixmap, base, 1.0, 0.92, 0.85);
                         }
-                        // 2 lower side teeth pointing up
                         for idx in 0..2 {
-                            let t = 0.36 + idx as f32 * 0.30;
-                            let base = eval_quad((p_left.x, p_left.y), mid_l, (lf.x, lf.y), t);
-                            let mut tpb = PathBuilder::new();
-                            tpb.move_to(base.0 - tooth_hw * 0.8, base.1 + 0.6 * s);
-                            tpb.line_to(base.0 + tooth_hw * 0.8, base.1 + 0.6 * s);
-                            tpb.line_to(base.0, base.1 - tooth_h * 0.78);
-                            tpb.close();
-                            if let Some(tp) = tpb.finish() {
-                                pixmap.fill_path(&tp, &tooth_paint, FillRule::Winding, Transform::identity(), Some(&mouth_mask));
-                            }
+                            let t = 0.34 + idx as f32 * 0.30;
+                            let base = eval_quad((p_left.x, p_left.y), mid_l_side, (lf.x, lf.y), t);
+                            emit_tooth(pixmap, base, -1.0, 0.78, 0.80);
                         }
                     }
                 }
@@ -1207,7 +1640,7 @@ pub fn render_shark(pixmap: &mut Pixmap, pose: &SharkRigPose, scale: f32, show_b
     let h = pixmap.height() as f32;
     let s = scale * 1.15;
     let origin = Vec2::new(w * 0.5, h * 0.64);
-    let pal = SharkPalette::default();
+    let pal = SharkPalette::for_variant(pose.variant);
 
     let proj = |p: Vec3| project(p, origin, s);
 
@@ -1233,6 +1666,21 @@ pub fn render_shark(pixmap: &mut Pixmap, pose: &SharkRigPose, scale: f32, show_b
             bx: spine_p[i + 1].x,
             by: spine_p[i + 1].y,
             rb: pose.spine_radii[i + 1] * s,
+        });
+    }
+
+    // Variant head anatomy capsules (Hammerhead T-cephalofoil, WhaleShark broad snout, bite lower jaw)
+    let mut head_sdf_caps: Vec<TaperCapsule> = Vec::with_capacity(pose.head_caps.len());
+    for hc in &pose.head_caps {
+        let pa = proj(hc.a);
+        let pb = proj(hc.b);
+        head_sdf_caps.push(TaperCapsule {
+            ax: pa.x,
+            ay: pa.y,
+            ra: hc.ra * s,
+            bx: pb.x,
+            by: pb.y,
+            rb: hc.rb * s,
         });
     }
 
@@ -1402,6 +1850,7 @@ pub fn render_shark(pixmap: &mut Pixmap, pose: &SharkRigPose, scale: f32, show_b
     let mut max_y = f32::NEG_INFINITY;
     for cap in torso_caps
         .iter()
+        .chain(head_sdf_caps.iter())
         .chain(dorsal_caps.iter())
         .chain(fin_caps.iter())
         .chain(caudal_caps.iter())
@@ -1423,6 +1872,7 @@ pub fn render_shark(pixmap: &mut Pixmap, pose: &SharkRigPose, scale: f32, show_b
     let gw = (((bx1 - bx0) / step).ceil() as usize + 2).max(4);
     let gh = (((by1 - by0) / step).ceil() as usize + 2).max(4);
 
+    let k_head = if pose.variant == SharkVariant::Hammerhead { 1.7 * s } else { 2.6 * s };
     let k_dorsal = 2.4 * s;
     let k_fin = 2.6 * s;
     let k_caudal = 2.2 * s;
@@ -1449,6 +1899,14 @@ pub fn render_shark(pixmap: &mut Pixmap, pose: &SharkRigPose, scale: f32, show_b
             let mut d_torso = 1000.0_f32;
             for c in &torso_caps {
                 d_torso = d_torso.min(c.dist(px, py));
+            }
+
+            if !head_sdf_caps.is_empty() {
+                let mut d_head = 1000.0_f32;
+                for c in &head_sdf_caps {
+                    d_head = d_head.min(c.dist(px, py));
+                }
+                d_torso = smin(d_torso, d_head, k_head);
             }
 
             let mut d_dorsal = 1000.0_f32;
@@ -1540,13 +1998,18 @@ pub fn render_shark(pixmap: &mut Pixmap, pose: &SharkRigPose, scale: f32, show_b
     }
 }
 
-/// Renders the ocean-blue Shark precision cursor indicator dot in NyanTouch's 2.5D die-cut sticker style.
+/// Renders the ocean-blue Classic Shark precision cursor indicator dot (backward-compatible entry point).
 pub fn render_shark_cursor_dot(size: u32) -> Pixmap {
+    render_shark_cursor_dot_for_variant(size, SharkVariant::Classic)
+}
+
+/// Renders a variant-matched Shark precision cursor indicator dot in NyanTouch's 2.5D die-cut sticker style.
+pub fn render_shark_cursor_dot_for_variant(size: u32, variant: SharkVariant) -> Pixmap {
     let mut pm = Pixmap::new(size, size).unwrap();
     pm.fill(Color::TRANSPARENT);
     let c = size as f32 * 0.5;
     let s = size as f32 / 24.0;
-    let pal = SharkPalette::default();
+    let pal = SharkPalette::for_variant(variant);
 
     // Soft planar ground shadow underneath dot
     for i in 0..8 {
@@ -1570,10 +2033,10 @@ pub fn render_shark_cursor_dot(size: u32) -> Pixmap {
     let r_border = r_core + 1.55 * s;
     // Die-cut white outer sticker border
     fill_circle(&mut pm, c, c, r_border, pal.sticker);
-    // Solid slate ocean-blue core
+    // Solid dorsal core
     fill_circle(&mut pm, c, c, r_core, pal.dorsal);
 
-    // Creamy-white lower belly crescent & upper gloss arc clipped inside core
+    // Creamy-white lower belly crescent & variant accents clipped inside core
     if let Some(core_path) = PathBuilder::from_circle(c, c, r_core) {
         if let Some(mut mask) = Mask::new(pm.width(), pm.height()) {
             mask.fill_path(&core_path, FillRule::Winding, true, Transform::identity());
@@ -1587,15 +2050,37 @@ pub fn render_shark_cursor_dot(size: u32) -> Pixmap {
                 pal.belly,
                 Some(&mask),
             );
-            stroke_quad_masked(
-                &mut pm,
-                (c - 2.3 * s, c - 1.5 * s),
-                (c - 0.6 * s, c - 2.9 * s),
-                (c + 1.6 * s, c - 2.2 * s),
-                0.75 * s,
-                pal.dorsal_hi,
-                Some(&mask),
-            );
+            match variant {
+                SharkVariant::WhaleShark => {
+                    let dot = Color::from_rgba8(248, 246, 236, 245);
+                    fill_ellipse_rot(&mut pm, c - 1.4 * s, c - 1.5 * s, 0.65 * s, 0.65 * s, 0.0, dot, Some(&mask));
+                    fill_ellipse_rot(&mut pm, c + 0.9 * s, c - 2.0 * s, 0.60 * s, 0.60 * s, 0.0, dot, Some(&mask));
+                    fill_ellipse_rot(&mut pm, c + 1.8 * s, c - 0.5 * s, 0.55 * s, 0.55 * s, 0.0, dot, Some(&mask));
+                }
+                SharkVariant::Orca => {
+                    fill_ellipse_rot(
+                        &mut pm,
+                        c + 1.3 * s,
+                        c - 1.1 * s,
+                        1.35 * s,
+                        0.68 * s,
+                        -0.25,
+                        pal.belly,
+                        Some(&mask),
+                    );
+                }
+                _ => {
+                    stroke_quad_masked(
+                        &mut pm,
+                        (c - 2.3 * s, c - 1.5 * s),
+                        (c - 0.6 * s, c - 2.9 * s),
+                        (c + 1.6 * s, c - 2.2 * s),
+                        0.75 * s,
+                        pal.dorsal_hi,
+                        Some(&mask),
+                    );
+                }
+            }
         }
     }
 

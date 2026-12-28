@@ -1,49 +1,72 @@
-use tiny_skia::{
+﻿use tiny_skia::{
     Color, FillRule, LineCap, LineJoin, Mask, Paint, Path, PathBuilder, Pixmap, Stroke, Transform,
 };
 
 use crate::render::default_slot_rgb;
 use crate::species::appearance::{
-    hsv_to_rgb, rgb_to_hsv, AppearanceConfig, ColorSlot, EyeStyle,
+    hsv_to_rgb, rgb_to_hsv, AppearanceConfig, ColorSlot, EyeFill, EyeShape,
 };
 use crate::species::cat::{Coat, DragStyle, SCALE_LARGE};
+use crate::species::shark::{SharkVariant, ALL_SHARK_VARIANTS};
+use crate::species::sparrow::{SparrowVariant, ALL_SPARROW_VARIANTS};
 use crate::species::{SpeciesKind, ALL_SPECIES};
 
 use super::text::{draw_text, Align, FontFamily};
 
 /// Base logical dimensions (at 96 DPI / 100% scaling), auto-scaled by `dpi_scale` on HiDPI displays.
-pub const PANEL_W: u32 = 352;
-pub const PANEL_H: u32 = 656;
+/// Includes generous left/right transparent margins (`CARD_X = 82`) so overflowing radial style wheels
+/// can expand freely beyond the visible white card borders with zero clipping!
+pub const PANEL_W: u32 = 492;
+pub const PANEL_H: u32 = 496;
 
 pub const SCALE_MIN: f32 = 0.60;
 pub const SCALE_MAX: f32 = 1.70;
+/// Typed custom scale range when clicking the `%` badge (20% tiny up to 1500% full-screen giant!).
+pub const SCALE_CUSTOM_MIN: f32 = 0.20;
+pub const SCALE_CUSTOM_MAX: f32 = 15.0;
 
-const CARD_X: f32 = 12.0;
-const CARD_Y: f32 = 10.0;
-const CARD_W: f32 = 328.0;
-const CARD_H: f32 = 632.0;
+pub const CARD_X: f32 = 82.0;
+pub const CARD_Y: f32 = 10.0;
+pub const CARD_W: f32 = 328.0;
+const CARD_H_GENERAL: f32 = 406.0;
+const CARD_H_STYLE: f32 = 472.0;
 const CARD_R: f32 = 18.0;
 
-// Tab switcher bar
-const TAB_Y: f32 = CARD_Y + 62.0;
-const TAB_H: f32 = 34.0;
+pub fn card_height_for(tab: PanelTab) -> f32 {
+    match tab {
+        PanelTab::General => CARD_H_GENERAL,
+        PanelTab::Style => CARD_H_STYLE,
+    }
+}
 
-// General tab layout
-const SPECIES_ROW_Y: f32 = CARD_Y + 124.0;
+fn footer_y_for(tab: PanelTab) -> f32 {
+    match tab {
+        PanelTab::General => CARD_Y + 340.0,
+        PanelTab::Style => CARD_Y + 404.0,
+    }
+}
+
+// Tab switcher bar
+const TAB_Y: f32 = CARD_Y + 58.0;
+const TAB_H: f32 = 32.0;
+
+// Compact General tab layout (unified across all 4 species — zero height jumping!)
+const SPECIES_ROW_Y: f32 = CARD_Y + 118.0;
 const SPECIES_ROW_H: f32 = 46.0;
+const SIZE_HDR_Y: f32 = CARD_Y + 176.0;
 const SLIDER_X0: f32 = CARD_X + 24.0;
 const SLIDER_X1: f32 = CARD_X + CARD_W - 24.0;
-const SLIDER_Y: f32 = CARD_Y + 280.0;
-const DRAG_ROW_Y: f32 = CARD_Y + 306.0;
+const SLIDER_Y_GEN: f32 = CARD_Y + 208.0;
+const DRAG_ROW_Y: f32 = CARD_Y + 230.0;
+const TOGGLE_BAR_Y: f32 = CARD_Y + 276.0;
+const TOGGLE_BAR_H: f32 = 48.0;
 
 // Style tab layout (HSV sliders)
 const HSV_X0: f32 = CARD_X + 46.0;
 const HSV_X1: f32 = CARD_X + CARD_W - 24.0;
-const HSV_H_Y: f32 = CARD_Y + 336.0;
-const HSV_S_Y: f32 = CARD_Y + 372.0;
-const HSV_V_Y: f32 = CARD_Y + 408.0;
-
-const FOOTER_Y: f32 = CARD_Y + 570.0;
+const HSV_H_Y: f32 = CARD_Y + 308.0;
+const HSV_S_Y: f32 = CARD_Y + 330.0;
+const HSV_V_Y: f32 = CARD_Y + 352.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lang {
@@ -53,6 +76,7 @@ pub enum Lang {
 }
 
 impl Lang {
+    #[allow(dead_code)]
     pub fn next(self) -> Self {
         match self {
             Lang::ZhTw => Lang::En,
@@ -71,6 +95,8 @@ pub enum PanelTab {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DragMode {
     None,
+    MovePanel,
+    Radial,
     Size,
     Hue,
     Sat,
@@ -80,21 +106,30 @@ pub enum DragMode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PanelTarget {
     None,
+    OutsideCard,
+    HeaderDrag,
     LangBtn,
+    LangOption(Lang),
     Tab(PanelTab),
-    // General tab
+    // General tab & overflowing radial wheel
     Species(SpeciesKind),
+    RadialHub,
+    RadialDismiss,
     Coat(Coat),
+    SharkVariantBtn(SharkVariant),
+    SparrowVariantBtn(SparrowVariant),
+    SizeInput,
     SizeReset,
     SizeSlider,
     DragStyleBtn(DragStyle),
     ToggleDot,
     ToggleSound,
-    ToggleRemember,
     ToggleLoad,
     ToggleBones,
     // Style tab
-    EyeStyleBtn(EyeStyle),
+    SyncEyesBtn,
+    EyeShapeBtn(EyeShape),
+    EyeFillBtn(EyeFill),
     ColorSlotBtn(ColorSlot),
     Swatch(usize),
     HueSlider,
@@ -111,18 +146,24 @@ pub enum PanelTarget {
 #[derive(Clone, Copy, Debug)]
 pub struct PanelState {
     pub lang: Lang,
+    pub lang_menu_open: bool,
+    pub radial_species: Option<SpeciesKind>,
     pub tab: PanelTab,
     pub species: SpeciesKind,
     pub coat: Coat,
+    pub shark_variant: SharkVariant,
+    pub sparrow_variant: SparrowVariant,
     pub drag_style: DragStyle,
     pub appearance: AppearanceConfig,
     pub active_slot: ColorSlot,
     pub hsv: (f32, f32, f32),
     pub scale: f32,
+    pub editing_size: bool,
+    pub size_input_buf: [u8; 4],
+    pub size_input_len: usize,
     pub paused: bool,
     pub show_dot: bool,
     pub sound_enabled: bool,
-    pub remember_settings: bool,
     pub manual_load: bool,
     pub show_bones: bool,
     pub hover: PanelTarget,
@@ -138,7 +179,61 @@ impl PanelState {
             .unwrap_or_else(|| default_slot_rgb(self.coat, self.active_slot));
         self.hsv = rgb_to_hsv(rgb);
     }
+
+    pub fn start_size_edit(&mut self) {
+        self.editing_size = true;
+        self.size_input_len = 0;
+        let pct = (self.scale * 100.0).round() as i32;
+        let s = format!("{pct}");
+        for b in s.bytes().take(4) {
+            self.size_input_buf[self.size_input_len] = b;
+            self.size_input_len += 1;
+        }
+    }
+
+    pub fn push_size_digit(&mut self, ch: u8) {
+        if ch.is_ascii_digit() && self.size_input_len < 4 {
+            self.size_input_buf[self.size_input_len] = ch;
+            self.size_input_len += 1;
+        }
+    }
+
+    pub fn pop_size_digit(&mut self) {
+        if self.size_input_len > 0 {
+            self.size_input_len -= 1;
+        }
+    }
+
+    pub fn size_input_str(&self) -> &str {
+        std::str::from_utf8(&self.size_input_buf[..self.size_input_len]).unwrap_or("")
+    }
+
+    pub fn commit_size_edit(&mut self) -> Option<f32> {
+        if !self.editing_size {
+            return None;
+        }
+        self.editing_size = false;
+        let parsed = self.size_input_str().parse::<f32>().ok()?;
+        let new_scale = (parsed / 100.0).clamp(SCALE_CUSTOM_MIN, SCALE_CUSTOM_MAX);
+        self.scale = new_scale;
+        Some(new_scale)
+    }
+
+    pub fn cancel_size_edit(&mut self) {
+        self.editing_size = false;
+    }
 }
+
+pub const ALL_LANGS: [Lang; 3] = [Lang::ZhTw, Lang::En, Lang::Ja];
+
+const LANG_BTN_W: f32 = 88.0;
+const LANG_BTN_X: f32 = CARD_X + CARD_W - 106.0;
+const LANG_BTN_Y: f32 = CARD_Y + 15.0;
+const LANG_BTN_H: f32 = 30.0;
+const LANG_MENU_W: f32 = 108.0;
+const LANG_MENU_X: f32 = CARD_X + CARD_W - 126.0;
+const LANG_MENU_Y: f32 = LANG_BTN_Y + LANG_BTN_H + 5.0;
+const LANG_OPT_H: f32 = 30.0;
 
 pub const ALL_COATS: [Coat; 6] = [
     Coat::Black,
@@ -149,13 +244,15 @@ pub const ALL_COATS: [Coat; 6] = [
     Coat::MaineCoonRed,
 ];
 
-pub const ALL_EYE_STYLES: [EyeStyle; 3] = [EyeStyle::Oval, EyeStyle::RoundRing, EyeStyle::SolidDot];
+pub const ALL_EYE_SHAPES: [EyeShape; 2] = [EyeShape::Elliptic, EyeShape::Circle];
+pub const ALL_EYE_FILLS: [EyeFill; 2] = [EyeFill::Hollow, EyeFill::Filled];
 
-pub const ALL_COLOR_SLOTS: [ColorSlot; 4] = [
+pub const ALL_COLOR_SLOTS: [ColorSlot; 5] = [
     ColorSlot::Fur,
     ColorSlot::Stripe,
     ColorSlot::Bib,
-    ColorSlot::Eye,
+    ColorSlot::EyeL,
+    ColorSlot::EyeR,
 ];
 
 /// 12 curated quick-pick swatches for fast fur & eye customization.
@@ -174,9 +271,38 @@ pub const QUICK_SWATCHES: [[u8; 3]; 12] = [
     [146, 204, 72],  // Emerald Olive
 ];
 
-fn coat_center(idx: usize) -> (f32, f32) {
-    let spacing = (CARD_W - 72.0) / 5.0;
-    (CARD_X + 36.0 + spacing * idx as f32, CARD_Y + 216.0)
+fn species_button_center(sp: SpeciesKind) -> (f32, f32) {
+    let sp_w = (CARD_W - 50.0) / 4.0;
+    let idx = match sp {
+        SpeciesKind::Cat => 0,
+        SpeciesKind::Shark => 1,
+        SpeciesKind::RedPanda => 2,
+        SpeciesKind::Sparrow => 3,
+    };
+    (
+        CARD_X + 16.0 + idx as f32 * (sp_w + 6.0) + sp_w * 0.5,
+        SPECIES_ROW_Y + SPECIES_ROW_H * 0.5,
+    )
+}
+
+/// Returns `(cx, cy, outer_r, orbit_r, hub_r)` for the overflowing pie-wedge radial style wheel.
+fn radial_wheel_geom(sp: SpeciesKind) -> (f32, f32, f32, f32, f32) {
+    let (wx, wy) = species_button_center(sp);
+    match sp {
+        SpeciesKind::Cat => (wx, wy, 94.0, 64.0, 34.0),
+        SpeciesKind::Shark => (wx, wy, 86.0, 57.0, 31.0),
+        SpeciesKind::Sparrow => (wx, wy, 100.0, 69.0, 36.0),
+        SpeciesKind::RedPanda => (wx, wy, 78.0, 52.0, 28.0),
+    }
+}
+
+pub fn species_style_count(sp: SpeciesKind) -> usize {
+    match sp {
+        SpeciesKind::Cat => ALL_COATS.len(),
+        SpeciesKind::Shark => ALL_SHARK_VARIANTS.len(),
+        SpeciesKind::Sparrow => ALL_SPARROW_VARIANTS.len(),
+        SpeciesKind::RedPanda => 1,
+    }
 }
 
 fn swatch_center(idx: usize) -> (f32, f32) {
@@ -185,7 +311,7 @@ fn swatch_center(idx: usize) -> (f32, f32) {
     let spacing = (CARD_W - 64.0) / 5.0;
     (
         CARD_X + 32.0 + spacing * col as f32,
-        CARD_Y + 254.0 + row as f32 * 40.0,
+        CARD_Y + 256.0 + row as f32 * 27.0,
     )
 }
 
@@ -202,12 +328,71 @@ pub fn hsv_t_from_x(logical_x: f32) -> f32 {
     ((logical_x - HSV_X0) / (HSV_X1 - HSV_X0)).clamp(0.0, 1.0)
 }
 
-pub fn hit_test(logical_x: f32, logical_y: f32, tab: PanelTab) -> PanelTarget {
+pub fn hit_test(
+    logical_x: f32,
+    logical_y: f32,
+    tab: PanelTab,
+    species: SpeciesKind,
+    lang_menu_open: bool,
+    radial_species: Option<SpeciesKind>,
+) -> PanelTarget {
+    use std::f32::consts::PI;
     let (x, y) = (logical_x, logical_y);
 
-    // Header language pill
-    if rect_contains(CARD_X + CARD_W - 96.0, CARD_Y + 15.0, 78.0, 30.0, x, y) {
+    // 1. Floating language dropdown menu takes top priority when open
+    if lang_menu_open {
+        for (idx, &lang) in ALL_LANGS.iter().enumerate() {
+            let oy = LANG_MENU_Y + 4.0 + idx as f32 * LANG_OPT_H;
+            if rect_contains(LANG_MENU_X + 4.0, oy, LANG_MENU_W - 8.0, LANG_OPT_H, x, y) {
+                return PanelTarget::LangOption(lang);
+            }
+        }
+        if rect_contains(LANG_BTN_X, LANG_BTN_Y, LANG_BTN_W, LANG_BTN_H, x, y) {
+            return PanelTarget::LangBtn;
+        }
+        return PanelTarget::None;
+    }
+
+    // 2. Overflowing pie-wedge radial style wheel takes priority over the underlying card when open!
+    if let Some(wheel_sp) = radial_species {
+        let (wx, wy, outer_r, _orbit_r, hub_r) = radial_wheel_geom(wheel_sp);
+        let dx = x - wx;
+        let dy = y - wy;
+        let dist = dx.hypot(dy);
+        if dist <= hub_r {
+            return PanelTarget::RadialHub;
+        }
+        if dist <= outer_r + 8.0 {
+            let count = species_style_count(wheel_sp);
+            if count > 1 {
+                let sector = (2.0 * PI) / count as f32;
+                let ang = (dy.atan2(dx) + PI * 0.5 + sector * 0.5).rem_euclid(2.0 * PI);
+                let idx = ((ang / sector).floor() as usize) % count;
+                return match wheel_sp {
+                    SpeciesKind::Cat => PanelTarget::Coat(ALL_COATS[idx]),
+                    SpeciesKind::Shark => PanelTarget::SharkVariantBtn(ALL_SHARK_VARIANTS[idx]),
+                    SpeciesKind::Sparrow => PanelTarget::SparrowVariantBtn(ALL_SPARROW_VARIANTS[idx]),
+                    SpeciesKind::RedPanda => PanelTarget::RadialHub,
+                };
+            }
+        }
+        return PanelTarget::RadialDismiss;
+    }
+
+    // 3. Clicks in the transparent overflow margin outside the visible white card dismiss the panel!
+    let card_h = card_height_for(tab);
+    if !rect_contains(CARD_X, CARD_Y, CARD_W, card_h, x, y) {
+        return PanelTarget::OutsideCard;
+    }
+
+    // Header language dropdown trigger pill
+    if rect_contains(LANG_BTN_X, LANG_BTN_Y, LANG_BTN_W, LANG_BTN_H, x, y) {
         return PanelTarget::LangBtn;
+    }
+
+    // Draggable header bar (left of language pill, above segmented tab bar)
+    if rect_contains(CARD_X + 6.0, CARD_Y + 2.0, LANG_BTN_X - CARD_X - 10.0, TAB_Y - CARD_Y - 6.0, x, y) {
+        return PanelTarget::HeaderDrag;
     }
 
     // Segmented 2-Tab bar
@@ -220,11 +405,12 @@ pub fn hit_test(logical_x: f32, logical_y: f32, tab: PanelTab) -> PanelTarget {
     }
 
     // Shared footer buttons
+    let footer_y = footer_y_for(tab);
     let btn_w = (CARD_W - 44.0) * 0.5;
-    if rect_contains(CARD_X + 16.0, FOOTER_Y, btn_w, 44.0, x, y) {
+    if rect_contains(CARD_X + 16.0, footer_y, btn_w, 44.0, x, y) {
         return PanelTarget::PauseBtn;
     }
-    if rect_contains(CARD_X + 28.0 + btn_w, FOOTER_Y, btn_w, 44.0, x, y) {
+    if rect_contains(CARD_X + 28.0 + btn_w, footer_y, btn_w, 44.0, x, y) {
         return PanelTarget::ExitBtn;
     }
 
@@ -237,85 +423,99 @@ pub fn hit_test(logical_x: f32, logical_y: f32, tab: PanelTab) -> PanelTarget {
                     return PanelTarget::Species(sp);
                 }
             }
-            for (idx, &coat) in ALL_COATS.iter().enumerate() {
-                let (cx, cy) = coat_center(idx);
-                if (x - cx).hypot(y - cy) <= 22.0 {
-                    return PanelTarget::Coat(coat);
-                }
-            }
-            if rect_contains(CARD_X + CARD_W - 84.0, CARD_Y + 246.0, 66.0, 24.0, x, y) {
+            if rect_contains(CARD_X + CARD_W - 114.0, SIZE_HDR_Y, 24.0, 22.0, x, y) {
                 return PanelTarget::SizeReset;
             }
-            if rect_contains(SLIDER_X0 - 14.0, SLIDER_Y - 16.0, (SLIDER_X1 - SLIDER_X0) + 28.0, 32.0, x, y) {
+            if rect_contains(CARD_X + CARD_W - 86.0, SIZE_HDR_Y, 68.0, 22.0, x, y) {
+                return PanelTarget::SizeInput;
+            }
+            if rect_contains(SLIDER_X0 - 14.0, SLIDER_Y_GEN - 16.0, (SLIDER_X1 - SLIDER_X0) + 28.0, 32.0, x, y) {
                 return PanelTarget::SizeSlider;
             }
-            // Segmented Drag Style pill (YarnBall / Cardboard)
-            let pill_x = CARD_X + CARD_W - 182.0;
-            let pill_w = 80.0;
-            if rect_contains(pill_x, DRAG_ROW_Y + 2.0, pill_w, 28.0, x, y) {
-                return PanelTarget::DragStyleBtn(DragStyle::YarnBall);
+            if species == SpeciesKind::Cat {
+                let pill_x = CARD_X + CARD_W - 182.0;
+                let pill_w = 80.0;
+                if rect_contains(pill_x, DRAG_ROW_Y + 2.0, pill_w, 28.0, x, y) {
+                    return PanelTarget::DragStyleBtn(DragStyle::YarnBall);
+                }
+                if rect_contains(pill_x + pill_w + 4.0, DRAG_ROW_Y + 2.0, pill_w, 28.0, x, y) {
+                    return PanelTarget::DragStyleBtn(DragStyle::Cardboard);
+                }
             }
-            if rect_contains(pill_x + pill_w + 4.0, DRAG_ROW_Y + 2.0, pill_w, 28.0, x, y) {
-                return PanelTarget::DragStyleBtn(DragStyle::Cardboard);
-            }
-            let toggles = [
-                (PanelTarget::ToggleDot, CARD_Y + 348.0),
-                (PanelTarget::ToggleSound, CARD_Y + 391.0),
-                (PanelTarget::ToggleRemember, CARD_Y + 434.0),
-                (PanelTarget::ToggleLoad, CARD_Y + 477.0),
-                (PanelTarget::ToggleBones, CARD_Y + 520.0),
-            ];
-            for (target, ry) in toggles {
-                if rect_contains(CARD_X + 12.0, ry, CARD_W - 24.0, 42.0, x, y) {
-                    return target;
+            // Ultra-compact 1x4 Icon Toggle Buttons ("游標" | "音效" | "常駐載入" | "骨架")
+            let tb_w = (CARD_W - 50.0) / 4.0;
+            for (idx, target) in [
+                PanelTarget::ToggleDot,
+                PanelTarget::ToggleSound,
+                PanelTarget::ToggleLoad,
+                PanelTarget::ToggleBones,
+            ]
+            .iter()
+            .enumerate()
+            {
+                let bx = CARD_X + 16.0 + idx as f32 * (tb_w + 6.0);
+                if rect_contains(bx, TOGGLE_BAR_Y, tb_w, TOGGLE_BAR_H, x, y) {
+                    return *target;
                 }
             }
         }
         PanelTab::Style => {
-            // 3 Eye Style cards
-            let ew = (CARD_W - 48.0) / 3.0;
-            for (idx, &es) in ALL_EYE_STYLES.iter().enumerate() {
-                let ex = CARD_X + 16.0 + idx as f32 * (ew + 8.0);
-                if rect_contains(ex, CARD_Y + 128.0, ew, 48.0, x, y) {
-                    return PanelTarget::EyeStyleBtn(es);
+            // "Sync Eyes" compact button inside top Live Preview banner
+            if rect_contains(CARD_X + CARD_W - 96.0, CARD_Y + 126.0, 72.0, 22.0, x, y) {
+                return PanelTarget::SyncEyesBtn;
+            }
+            // 2-Parameter Eye Style controls: Shape (Elliptic | Circle) + Fill (Hollow | Filled)
+            let grp_w = (CARD_W - 40.0) * 0.5; // 144.0 each, 8.0 gap
+            let btn_w = (grp_w - 8.0) * 0.5;   // 68.0 each
+            for (idx, &sh) in ALL_EYE_SHAPES.iter().enumerate() {
+                let bx = CARD_X + 16.0 + 3.0 + idx as f32 * (btn_w + 2.0);
+                if rect_contains(bx, CARD_Y + 168.0, btn_w, 36.0, x, y) {
+                    return PanelTarget::EyeShapeBtn(sh);
                 }
             }
-            // 4 Color Slot pills
-            let sw = (CARD_W - 50.0) / 4.0;
+            let fill_gx = CARD_X + 16.0 + grp_w + 8.0;
+            for (idx, &fl) in ALL_EYE_FILLS.iter().enumerate() {
+                let bx = fill_gx + 3.0 + idx as f32 * (btn_w + 2.0);
+                if rect_contains(bx, CARD_Y + 168.0, btn_w, 36.0, x, y) {
+                    return PanelTarget::EyeFillBtn(fl);
+                }
+            }
+            // 5 Color Slot pills (Fur / Stripe / Bib / L Eye / R Eye)
+            let sw = (CARD_W - 52.0) / 5.0;
             for (idx, &slot) in ALL_COLOR_SLOTS.iter().enumerate() {
-                let sx = CARD_X + 16.0 + idx as f32 * (sw + 6.0);
-                if rect_contains(sx, CARD_Y + 194.0, sw, 30.0, x, y) {
+                let sx = CARD_X + 16.0 + idx as f32 * (sw + 5.0);
+                if rect_contains(sx, CARD_Y + 212.0, sw, 26.0, x, y) {
                     return PanelTarget::ColorSlotBtn(slot);
                 }
             }
             // 12 Quick Color Swatches
             for idx in 0..QUICK_SWATCHES.len() {
                 let (cx, cy) = swatch_center(idx);
-                if (x - cx).hypot(y - cy) <= 15.0 {
+                if (x - cx).hypot(y - cy) <= 12.5 {
                     return PanelTarget::Swatch(idx);
                 }
             }
             // HSV sliders
             let track_w = (HSV_X1 - HSV_X0) + 24.0;
-            if rect_contains(HSV_X0 - 12.0, HSV_H_Y - 14.0, track_w, 28.0, x, y) {
+            if rect_contains(HSV_X0 - 12.0, HSV_H_Y - 10.0, track_w, 20.0, x, y) {
                 return PanelTarget::HueSlider;
             }
-            if rect_contains(HSV_X0 - 12.0, HSV_S_Y - 14.0, track_w, 28.0, x, y) {
+            if rect_contains(HSV_X0 - 12.0, HSV_S_Y - 10.0, track_w, 20.0, x, y) {
                 return PanelTarget::SatSlider;
             }
-            if rect_contains(HSV_X0 - 12.0, HSV_V_Y - 14.0, track_w, 28.0, x, y) {
+            if rect_contains(HSV_X0 - 12.0, HSV_V_Y - 10.0, track_w, 20.0, x, y) {
                 return PanelTarget::ValSlider;
             }
             // Preset action row (Save / Apply / Reset)
             let pw = (CARD_W - 48.0) / 3.0;
-            let py = CARD_Y + 442.0;
-            if rect_contains(CARD_X + 16.0, py, pw, 36.0, x, y) {
+            let py = CARD_Y + 366.0;
+            if rect_contains(CARD_X + 16.0, py, pw, 30.0, x, y) {
                 return PanelTarget::SavePresetBtn;
             }
-            if rect_contains(CARD_X + 24.0 + pw, py, pw, 36.0, x, y) {
+            if rect_contains(CARD_X + 24.0 + pw, py, pw, 30.0, x, y) {
                 return PanelTarget::ApplyPresetBtn;
             }
-            if rect_contains(CARD_X + 32.0 + pw * 2.0, py, pw, 36.0, x, y) {
+            if rect_contains(CARD_X + 32.0 + pw * 2.0, py, pw, 30.0, x, y) {
                 return PanelTarget::ResetColorsBtn;
             }
         }
@@ -412,76 +612,106 @@ fn stroke_line(
     }
 }
 
-fn draw_coat_swatch(
+fn fill_annular_sector(
     pm: &mut Pixmap,
     cx: f32,
     cy: f32,
-    coat: Coat,
-    selected: bool,
-    hovered: bool,
-    d: f32,
+    r_in: f32,
+    r_out: f32,
+    a0: f32,
+    a1: f32,
+    color: Color,
 ) {
-    let r = 18.5 * d;
-    if selected {
-        fill_circle(pm, cx, cy, r + 4.0 * d, Color::from_rgba8(236, 168, 42, 48), None);
-        stroke_circle(pm, cx, cy, r + 2.5 * d, 2.4 * d, Color::from_rgba8(232, 158, 32, 255));
-    } else if hovered {
-        fill_circle(pm, cx, cy, r + 3.0 * d, Color::from_rgba8(140, 150, 170, 38), None);
+    let steps = 18usize;
+    let mut pb = PathBuilder::new();
+    for i in 0..=steps {
+        let a = a0 + (a1 - a0) * (i as f32 / steps as f32);
+        let x = cx + a.cos() * r_out;
+        let y = cy + a.sin() * r_out;
+        if i == 0 {
+            pb.move_to(x, y);
+        } else {
+            pb.line_to(x, y);
+        }
     }
+    for i in (0..=steps).rev() {
+        let a = a0 + (a1 - a0) * (i as f32 / steps as f32);
+        pb.line_to(cx + a.cos() * r_in, cy + a.sin() * r_in);
+    }
+    pb.close();
+    if let Some(path) = pb.finish() {
+        let mut paint = Paint::default();
+        paint.set_color(color);
+        paint.anti_alias = true;
+        pm.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+    }
+}
 
-    let bg = match coat {
-        Coat::Black => Color::from_rgba8(242, 244, 248, 255),
-        Coat::Orange => Color::from_rgba8(255, 245, 232, 255),
-        Coat::White => Color::from_rgba8(236, 240, 247, 255),
-        Coat::Calico => Color::from_rgba8(248, 243, 236, 255),
-        Coat::MaineCoon => Color::from_rgba8(246, 241, 232, 255),
-        Coat::MaineCoonRed => Color::from_rgba8(253, 241, 230, 255),
-    };
-    fill_circle(pm, cx, cy, r, bg, None);
-    stroke_circle(pm, cx, cy, r, 1.0 * d, Color::from_rgba8(214, 218, 226, 255));
+fn stroke_arc(
+    pm: &mut Pixmap,
+    cx: f32,
+    cy: f32,
+    r: f32,
+    a0: f32,
+    a1: f32,
+    width: f32,
+    color: Color,
+) {
+    let steps = 18usize;
+    let mut pb = PathBuilder::new();
+    for i in 0..=steps {
+        let a = a0 + (a1 - a0) * (i as f32 / steps as f32);
+        let x = cx + a.cos() * r;
+        let y = cy + a.sin() * r;
+        if i == 0 {
+            pb.move_to(x, y);
+        } else {
+            pb.line_to(x, y);
+        }
+    }
+    if let Some(path) = pb.finish() {
+        let mut paint = Paint::default();
+        paint.set_color(color);
+        paint.anti_alias = true;
+        let stroke = Stroke {
+            width,
+            line_cap: LineCap::Round,
+            ..Stroke::default()
+        };
+        pm.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
+    }
+}
 
-    let (fur, border, eye_fill, eye_ring, is_ring) = match coat {
+/// Draws a bare floating vector cat-head avatar (no circular button frame) for pie-wedge radial slices.
+fn draw_coat_avatar(pm: &mut Pixmap, cx: f32, cy: f32, coat: Coat, d: f32) {
+    // All 6 cat coats share the Black Cat's iconic dark-center + golden-yellow ring eyes!
+    let eye_fill = Color::from_rgba8(14, 14, 18, 255);
+    let eye_ring = Color::from_rgba8(242, 192, 54, 255);
+    let is_ring = true;
+    let (fur, border) = match coat {
         Coat::Black => (
             Color::from_rgba8(14, 14, 18, 255),
             Color::from_rgba8(250, 250, 248, 255),
-            Color::from_rgba8(14, 14, 18, 255),
-            Color::from_rgba8(242, 192, 54, 255),
-            true,
         ),
         Coat::Orange => (
             Color::from_rgba8(238, 142, 53, 255),
             Color::from_rgba8(250, 250, 248, 255),
-            Color::from_rgba8(255, 255, 255, 255),
-            Color::from_rgba8(22, 20, 20, 255),
-            false,
         ),
         Coat::White => (
             Color::from_rgba8(250, 250, 252, 255),
             Color::from_rgba8(48, 50, 58, 255),
-            Color::from_rgba8(92, 178, 240, 255),
-            Color::from_rgba8(20, 24, 32, 255),
-            false,
         ),
         Coat::Calico => (
             Color::from_rgba8(248, 244, 236, 255),
             Color::from_rgba8(48, 48, 54, 255),
-            Color::from_rgba8(236, 184, 58, 255),
-            Color::from_rgba8(20, 20, 22, 255),
-            false,
         ),
         Coat::MaineCoon => (
             Color::from_rgba8(84, 98, 118, 255),
             Color::from_rgba8(250, 250, 248, 255),
-            Color::from_rgba8(154, 212, 74, 255),
-            Color::from_rgba8(22, 26, 34, 255),
-            false,
         ),
         Coat::MaineCoonRed => (
             Color::from_rgba8(214, 112, 48, 255),
             Color::from_rgba8(250, 250, 248, 255),
-            Color::from_rgba8(246, 188, 52, 255),
-            Color::from_rgba8(38, 20, 12, 255),
-            false,
         ),
     };
 
@@ -569,27 +799,6 @@ fn draw_coat_swatch(
             }
         }
     }
-}
-
-fn draw_toggle_switch(pm: &mut Pixmap, x: f32, y: f32, on: bool, hovered: bool, d: f32) {
-    let w = 42.0 * d;
-    let h = 23.0 * d;
-    let track = if on {
-        if hovered {
-            Color::from_rgba8(224, 148, 26, 255)
-        } else {
-            Color::from_rgba8(236, 162, 36, 255)
-        }
-    } else if hovered {
-        Color::from_rgba8(192, 198, 208, 255)
-    } else {
-        Color::from_rgba8(208, 213, 222, 255)
-    };
-    fill_rrect(pm, x, y, w, h, h * 0.5, track);
-    let kx = if on { x + w - 11.5 * d } else { x + 11.5 * d };
-    let ky = y + h * 0.5;
-    fill_circle(pm, kx, ky + 0.9 * d, 9.0 * d, Color::from_rgba8(0, 0, 0, 28), None);
-    fill_circle(pm, kx, ky, 8.6 * d, Color::WHITE, None);
 }
 
 fn draw_gradient_bar(
@@ -713,6 +922,236 @@ fn draw_species_mini_icon(pm: &mut Pixmap, cx: f32, cy: f32, sp: SpeciesKind, d:
     }
 }
 
+fn shark_variant_label(v: SharkVariant, lang: Lang) -> &'static str {
+    match (v, lang) {
+        (SharkVariant::Classic, Lang::ZhTw) => "經典藍鯊",
+        (SharkVariant::Hammerhead, Lang::ZhTw) => "雙髻鯊",
+        (SharkVariant::WhaleShark, Lang::ZhTw) => "鯨鯊",
+        (SharkVariant::Orca, Lang::ZhTw) => "殺人鯨",
+        (SharkVariant::Classic, Lang::En) => "Classic Shark",
+        (SharkVariant::Hammerhead, Lang::En) => "Hammerhead",
+        (SharkVariant::WhaleShark, Lang::En) => "Whale Shark",
+        (SharkVariant::Orca, Lang::En) => "Orca",
+        (SharkVariant::Classic, Lang::Ja) => "クラシックサメ",
+        (SharkVariant::Hammerhead, Lang::Ja) => "シュモクザメ",
+        (SharkVariant::WhaleShark, Lang::Ja) => "ジンベエザメ",
+        (SharkVariant::Orca, Lang::Ja) => "シャチ",
+    }
+}
+
+fn sparrow_variant_label(v: SparrowVariant, lang: Lang) -> &'static str {
+    match (v, lang) {
+        (SparrowVariant::TreeSparrow, Lang::ZhTw) => "樹麻雀",
+        (SparrowVariant::LongTailedTit, Lang::ZhTw) => "北長尾山雀",
+        (SparrowVariant::BlackThroatedTit, Lang::ZhTw) => "紅頭長尾山雀",
+        (SparrowVariant::AzureTit, Lang::ZhTw) => "灰藍山雀",
+        (SparrowVariant::RedWhiskeredBulbul, Lang::ZhTw) => "紅耳鵯",
+        (SparrowVariant::BarnSwallow, Lang::ZhTw) => "家燕",
+        (SparrowVariant::GreatTit, Lang::ZhTw) => "大山雀",
+        (SparrowVariant::LongTailedShrike, Lang::ZhTw) => "棕背伯勞",
+        (SparrowVariant::TreeSparrow, Lang::En) => "Tree Sparrow",
+        (SparrowVariant::LongTailedTit, Lang::En) => "Long-tailed Tit",
+        (SparrowVariant::BlackThroatedTit, Lang::En) => "Red-headed Tit",
+        (SparrowVariant::AzureTit, Lang::En) => "Azure Tit",
+        (SparrowVariant::RedWhiskeredBulbul, Lang::En) => "Red-whiskered Bulbul",
+        (SparrowVariant::BarnSwallow, Lang::En) => "Barn Swallow",
+        (SparrowVariant::GreatTit, Lang::En) => "Great Tit",
+        (SparrowVariant::LongTailedShrike, Lang::En) => "Long-tailed Shrike",
+        (SparrowVariant::TreeSparrow, Lang::Ja) => "スズメ",
+        (SparrowVariant::LongTailedTit, Lang::Ja) => "シマエナガ",
+        (SparrowVariant::BlackThroatedTit, Lang::Ja) => "ズアカエナガ",
+        (SparrowVariant::AzureTit, Lang::Ja) => "ルリガラ",
+        (SparrowVariant::RedWhiskeredBulbul, Lang::Ja) => "コウラウン",
+        (SparrowVariant::BarnSwallow, Lang::Ja) => "ツバメ",
+        (SparrowVariant::GreatTit, Lang::Ja) => "シジュウカラ",
+        (SparrowVariant::LongTailedShrike, Lang::Ja) => "タカサゴモズ",
+    }
+}
+
+/// Draws a bare floating vector shark avatar (no circular button frame) for pie-wedge radial slices.
+fn draw_shark_variant_avatar(pm: &mut Pixmap, cx: f32, cy: f32, variant: SharkVariant, d: f32) {
+    let s = d * 1.16;
+    let ink = Color::from_rgba8(26, 36, 48, 255);
+    let belly = Color::from_rgba8(248, 250, 253, 255);
+
+    match variant {
+        SharkVariant::Classic => {
+            let blue = Color::from_rgba8(78, 120, 156, 255);
+            let mut pb = PathBuilder::new();
+            pb.move_to(cx - 3.5 * s, cy - 3.0 * s);
+            pb.quad_to(cx - 1.0 * s, cy - 12.0 * s, cx + 4.5 * s, cy - 9.0 * s);
+            pb.line_to(cx + 3.5 * s, cy - 2.5 * s);
+            pb.close();
+            if let Some(p) = pb.finish() {
+                let mut pt = Paint::default();
+                pt.set_color(blue);
+                pt.anti_alias = true;
+                pm.fill_path(&p, &pt, FillRule::Winding, Transform::identity(), None);
+            }
+            let mut bp = PathBuilder::new();
+            bp.move_to(cx + 11.2 * s, cy + 2.2 * s);
+            bp.quad_to(cx + 2.0 * s, cy - 5.2 * s, cx - 9.5 * s, cy + 1.5 * s);
+            bp.quad_to(cx + 0.5 * s, cy + 9.2 * s, cx + 11.2 * s, cy + 2.2 * s);
+            bp.close();
+            if let Some(p) = bp.finish() {
+                let mut pt = Paint::default();
+                pt.set_color(blue);
+                pt.anti_alias = true;
+                pm.fill_path(&p, &pt, FillRule::Winding, Transform::identity(), None);
+                if let Some(mut mask) = Mask::new(pm.width(), pm.height()) {
+                    mask.fill_path(&p, FillRule::Winding, true, Transform::identity());
+                    fill_circle(pm, cx + 1.0 * s, cy + 9.5 * s, 7.6 * s, belly, Some(&mask));
+                }
+                let mut ip = Paint::default();
+                ip.set_color(ink);
+                ip.anti_alias = true;
+                pm.stroke_path(&p, &ip, &Stroke { width: 1.0 * s, ..Stroke::default() }, Transform::identity(), None);
+            }
+            fill_circle(pm, cx + 5.2 * s, cy + 1.4 * s, 1.35 * s, ink, None);
+        }
+        SharkVariant::Hammerhead => {
+            let teal = Color::from_rgba8(90, 124, 142, 255);
+            fill_rrect(pm, cx - 11.8 * s, cy - 5.8 * s, 23.6 * s, 6.2 * s, 3.0 * s, teal);
+            stroke_rrect(pm, cx - 11.8 * s, cy - 5.8 * s, 23.6 * s, 6.2 * s, 3.0 * s, 1.0 * s, ink);
+            fill_rrect(pm, cx - 4.4 * s, cy - 1.0 * s, 8.8 * s, 11.0 * s, 4.2 * s, teal);
+            stroke_rrect(pm, cx - 4.4 * s, cy - 1.0 * s, 8.8 * s, 11.0 * s, 4.2 * s, 1.0 * s, ink);
+            fill_circle(pm, cx, cy + 5.4 * s, 3.4 * s, belly, None);
+            for side in [-1.0_f32, 1.0] {
+                fill_circle(pm, cx + side * 10.4 * s, cy - 2.7 * s, 1.7 * s, ink, None);
+                fill_circle(pm, cx + side * 10.7 * s, cy - 3.1 * s, 0.55 * s, Color::WHITE, None);
+            }
+        }
+        SharkVariant::WhaleShark => {
+            let navy = Color::from_rgba8(58, 91, 124, 255);
+            fill_circle(pm, cx, cy + 1.2 * s, 9.4 * s, navy, None);
+            if let Some(p) = PathBuilder::from_circle(cx, cy + 1.2 * s, 9.4 * s) {
+                if let Some(mut mask) = Mask::new(pm.width(), pm.height()) {
+                    mask.fill_path(&p, FillRule::Winding, true, Transform::identity());
+                    fill_circle(pm, cx, cy + 9.0 * s, 7.4 * s, belly, Some(&mask));
+                    for (dx, dy) in [(-4.2, -3.5), (0.0, -4.6), (4.2, -3.5), (-5.4, 0.0), (0.0, -0.8), (5.4, 0.0)] {
+                        fill_circle(pm, cx + dx * s, cy + dy * s, 1.15 * s, belly, Some(&mask));
+                    }
+                }
+            }
+            stroke_circle(pm, cx, cy + 1.2 * s, 9.4 * s, 1.0 * s, ink);
+            for side in [-1.0_f32, 1.0] {
+                fill_circle(pm, cx + side * 4.2 * s, cy + 2.4 * s, 1.3 * s, ink, None);
+            }
+        }
+        SharkVariant::Orca => {
+            let jet = Color::from_rgba8(28, 33, 42, 255);
+            let mut pb = PathBuilder::new();
+            pb.move_to(cx - 2.8 * s, cy - 3.5 * s);
+            pb.line_to(cx + 0.6 * s, cy - 12.8 * s);
+            pb.line_to(cx + 3.4 * s, cy - 3.5 * s);
+            pb.close();
+            if let Some(p) = pb.finish() {
+                let mut pt = Paint::default();
+                pt.set_color(jet);
+                pt.anti_alias = true;
+                pm.fill_path(&p, &pt, FillRule::Winding, Transform::identity(), None);
+            }
+            fill_circle(pm, cx, cy + 1.6 * s, 9.0 * s, jet, None);
+            if let Some(p) = PathBuilder::from_circle(cx, cy + 1.6 * s, 9.0 * s) {
+                if let Some(mut mask) = Mask::new(pm.width(), pm.height()) {
+                    mask.fill_path(&p, FillRule::Winding, true, Transform::identity());
+                    fill_circle(pm, cx, cy + 9.0 * s, 7.0 * s, belly, Some(&mask));
+                }
+            }
+            for side in [-1.0_f32, 1.0] {
+                fill_circle(pm, cx + side * 4.5 * s, cy - 0.6 * s, 2.2 * s, Color::WHITE, None);
+                fill_circle(pm, cx + side * 3.0 * s, cy + 1.4 * s, 1.05 * s, Color::WHITE, None);
+            }
+        }
+    }
+}
+
+/// Draws a bare floating vector round sparrow avatar (no circular button frame) for pie-wedge radial slices.
+fn draw_sparrow_variant_avatar(pm: &mut Pixmap, cx: f32, cy: f32, variant: SparrowVariant, d: f32) {
+    let s = d * 1.24;
+    let ink = Color::from_rgba8(30, 28, 26, 255);
+    let br = 9.0 * s;
+
+    if variant == SparrowVariant::RedWhiskeredBulbul {
+        let mut pb = PathBuilder::new();
+        pb.move_to(cx - 3.6 * s, cy - 5.8 * s);
+        pb.line_to(cx - 1.2 * s, cy - 13.4 * s);
+        pb.line_to(cx + 3.4 * s, cy - 6.0 * s);
+        pb.close();
+        if let Some(p) = pb.finish() {
+            let mut pt = Paint::default();
+            pt.set_color(ink);
+            pt.anti_alias = true;
+            pm.fill_path(&p, &pt, FillRule::Winding, Transform::identity(), None);
+        }
+    }
+
+    let (belly, cap) = match variant {
+        SparrowVariant::TreeSparrow => (Color::from_rgba8(237, 215, 190, 255), Some(Color::from_rgba8(139, 86, 56, 255))),
+        SparrowVariant::LongTailedTit => (Color::from_rgba8(250, 251, 253, 255), None),
+        SparrowVariant::BlackThroatedTit => (Color::from_rgba8(250, 247, 242, 255), Some(Color::from_rgba8(200, 90, 50, 255))),
+        SparrowVariant::AzureTit => (Color::from_rgba8(247, 250, 253, 255), Some(Color::from_rgba8(96, 146, 204, 255))),
+        SparrowVariant::RedWhiskeredBulbul => (Color::from_rgba8(245, 229, 218, 255), Some(Color::from_rgba8(54, 42, 38, 255))),
+        SparrowVariant::BarnSwallow => (Color::from_rgba8(248, 250, 253, 255), Some(Color::from_rgba8(38, 59, 94, 255))),
+        SparrowVariant::GreatTit => (Color::from_rgba8(250, 240, 166, 255), Some(Color::from_rgba8(34, 37, 42, 255))),
+        SparrowVariant::LongTailedShrike => (Color::from_rgba8(248, 242, 232, 255), Some(Color::from_rgba8(166, 176, 186, 255))),
+    };
+
+    fill_circle(pm, cx, cy + 1.2 * s, br, belly, None);
+    if let Some(p) = PathBuilder::from_circle(cx, cy + 1.2 * s, br) {
+        if let Some(mut mask) = Mask::new(pm.width(), pm.height()) {
+            mask.fill_path(&p, FillRule::Winding, true, Transform::identity());
+            if let Some(cap_col) = cap {
+                if variant == SparrowVariant::AzureTit {
+                    stroke_line(pm, cx - 9.0 * s, cy - 0.8 * s, cx + 9.0 * s, cy - 0.8 * s, 2.2 * s, cap_col, Some(&mask));
+                } else {
+                    fill_circle(pm, cx, cy - 6.0 * s, 9.2 * s, cap_col, Some(&mask));
+                }
+            }
+            match variant {
+                SparrowVariant::BlackThroatedTit => {
+                    stroke_line(pm, cx - 9.0 * s, cy - 0.5 * s, cx + 9.0 * s, cy - 0.5 * s, 2.9 * s, ink, Some(&mask));
+                    stroke_line(pm, cx - 9.0 * s, cy + 3.5 * s, cx + 9.0 * s, cy + 3.5 * s, 2.9 * s, Color::from_rgba8(200, 90, 50, 255), Some(&mask));
+                }
+                SparrowVariant::BarnSwallow => {
+                    fill_circle(pm, cx, cy + 0.8 * s, 5.0 * s, Color::from_rgba8(217, 90, 43, 255), Some(&mask));
+                    stroke_line(pm, cx - 8.5 * s, cy + 5.0 * s, cx + 8.5 * s, cy + 5.0 * s, 2.3 * s, Color::from_rgba8(92, 98, 108, 255), Some(&mask));
+                }
+                SparrowVariant::GreatTit => {
+                    for side in [-1.0_f32, 1.0] {
+                        fill_circle(pm, cx + side * 4.5 * s, cy + 0.6 * s, 2.7 * s, Color::WHITE, Some(&mask));
+                    }
+                    stroke_line(pm, cx, cy + 1.5 * s, cx, cy + 11.0 * s, 2.3 * s, ink, Some(&mask));
+                }
+                SparrowVariant::RedWhiskeredBulbul => {
+                    for side in [-1.0_f32, 1.0] {
+                        fill_circle(pm, cx + side * 4.1 * s, cy + 1.8 * s, 2.4 * s, Color::WHITE, Some(&mask));
+                        fill_circle(pm, cx + side * 4.9 * s, cy + 0.5 * s, 1.2 * s, Color::from_rgba8(217, 56, 50, 255), Some(&mask));
+                    }
+                }
+                SparrowVariant::LongTailedShrike => {
+                    stroke_line(pm, cx - 9.0 * s, cy - 0.4 * s, cx + 9.0 * s, cy - 0.4 * s, 2.7 * s, ink, Some(&mask));
+                    for side in [-1.0_f32, 1.0] {
+                        fill_circle(pm, cx + side * 8.0 * s, cy + 3.2 * s, 3.3 * s, Color::from_rgba8(214, 128, 82, 255), Some(&mask));
+                    }
+                }
+                SparrowVariant::TreeSparrow => {
+                    for side in [-1.0_f32, 1.0] {
+                        fill_circle(pm, cx + side * 4.6 * s, cy + 2.0 * s, 1.3 * s, ink, Some(&mask));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    stroke_circle(pm, cx, cy + 1.2 * s, br, 1.45 * s, ink);
+
+    for side in [-1.0_f32, 1.0] {
+        fill_circle(pm, cx + side * 2.8 * s, cy - 0.5 * s, 1.1 * s, ink, None);
+    }
+    fill_circle(pm, cx, cy + 1.1 * s, 1.1 * s, Color::from_rgba8(72, 68, 66, 255), None);
+}
+
 fn coat_label(coat: Coat, lang: Lang) -> &'static str {
     match (coat, lang) {
         (Coat::Black, Lang::ZhTw) => "黑貓",
@@ -738,39 +1177,273 @@ fn coat_label(coat: Coat, lang: Lang) -> &'static str {
     }
 }
 
-fn eye_style_label(es: EyeStyle, lang: Lang) -> &'static str {
-    match (es, lang) {
-        (EyeStyle::Oval, Lang::ZhTw) => "橢圓眼",
-        (EyeStyle::RoundRing, Lang::ZhTw) => "圓環眼",
-        (EyeStyle::SolidDot, Lang::ZhTw) => "實心圓",
-        (EyeStyle::Oval, Lang::En) => "Oval",
-        (EyeStyle::RoundRing, Lang::En) => "Round ○",
-        (EyeStyle::SolidDot, Lang::En) => "Solid ●",
-        (EyeStyle::Oval, Lang::Ja) => "だ円目",
-        (EyeStyle::RoundRing, Lang::Ja) => "丸リング",
-        (EyeStyle::SolidDot, Lang::Ja) => "黒目 ●",
+fn eye_shape_label(sh: EyeShape, lang: Lang) -> &'static str {
+    match (sh, lang) {
+        (EyeShape::Elliptic, Lang::ZhTw) => "橢圓",
+        (EyeShape::Circle, Lang::ZhTw) => "正圓",
+        (EyeShape::Elliptic, Lang::En) => "Oval",
+        (EyeShape::Circle, Lang::En) => "Circle",
+        (EyeShape::Elliptic, Lang::Ja) => "だ円",
+        (EyeShape::Circle, Lang::Ja) => "正円",
+    }
+}
+
+fn eye_fill_label(fl: EyeFill, lang: Lang) -> &'static str {
+    match (fl, lang) {
+        (EyeFill::Hollow, Lang::ZhTw) => "空心",
+        (EyeFill::Filled, Lang::ZhTw) => "實心",
+        (EyeFill::Hollow, Lang::En) => "Hollow",
+        (EyeFill::Filled, Lang::En) => "Filled",
+        (EyeFill::Hollow, Lang::Ja) => "中抜き",
+        (EyeFill::Filled, Lang::Ja) => "塗り",
     }
 }
 
 fn color_slot_label(slot: ColorSlot, lang: Lang) -> &'static str {
     match (slot, lang) {
-        (ColorSlot::Fur, Lang::ZhTw) => "主毛色",
+        (ColorSlot::Fur, Lang::ZhTw) => "毛色",
         (ColorSlot::Stripe, Lang::ZhTw) => "斑紋",
         (ColorSlot::Bib, Lang::ZhTw) => "胸毛",
-        (ColorSlot::Eye, Lang::ZhTw) => "眼睛",
+        (ColorSlot::EyeL, Lang::ZhTw) => "左眼",
+        (ColorSlot::EyeR, Lang::ZhTw) => "右眼",
         (ColorSlot::Fur, Lang::En) => "Fur",
-        (ColorSlot::Stripe, Lang::En) => "Stripe",
+        (ColorSlot::Stripe, Lang::En) => "Mark",
         (ColorSlot::Bib, Lang::En) => "Bib",
-        (ColorSlot::Eye, Lang::En) => "Eyes",
+        (ColorSlot::EyeL, Lang::En) => "L Eye",
+        (ColorSlot::EyeR, Lang::En) => "R Eye",
         (ColorSlot::Fur, Lang::Ja) => "毛色",
         (ColorSlot::Stripe, Lang::Ja) => "模様",
         (ColorSlot::Bib, Lang::Ja) => "胸毛",
-        (ColorSlot::Eye, Lang::Ja) => "目",
+        (ColorSlot::EyeL, Lang::Ja) => "左目",
+        (ColorSlot::EyeR, Lang::Ja) => "右目",
+    }
+}
+
+#[allow(dead_code)]
+fn companion_guide_text(sp: SpeciesKind, lang: Lang) -> (&'static str, [&'static str; 3]) {
+    match (sp, lang) {
+        (SpeciesKind::Shark, Lang::ZhTw) => (
+            "鯊魚夥伴互動指南",
+            [
+                "• 移動滑鼠：尾鰭推進、桌面平滑巡游",
+                "• 左鍵／右鍵：探頭咬一口、翻身撒嬌",
+                "• 滾輪／音量：波浪轉身與氣泡互動",
+            ],
+        ),
+        (SpeciesKind::Shark, Lang::En) => (
+            "Shark Companion Guide",
+            [
+                "• Move mouse: smooth swimming & tail propulsion",
+                "• Left / Right click: playful chomp & barrel roll",
+                "• Scroll / Volume: wave turn & splash reaction",
+            ],
+        ),
+        (SpeciesKind::Shark, Lang::Ja) => (
+            "サメちゃんの遊び方",
+            [
+                "• マウス移動：尾びれを振ってすいすい泳ぐ",
+                "• 左／右クリック：ガブッとかじってごろん",
+                "• スクロール／音量：波ターン＆泡リアクション",
+            ],
+        ),
+        (SpeciesKind::RedPanda, Lang::ZhTw) => (
+            "小熊貓夥伴互動指南",
+            [
+                "• 移動滑鼠：蓬鬆大尾巴搖擺小跑跟隨",
+                "• 左鍵／右鍵：站立舉雙手威嚇（超萌！）",
+                "• 滾輪／靜止：捲起條紋尾巴安穩小憩",
+            ],
+        ),
+        (SpeciesKind::RedPanda, Lang::En) => (
+            "Red Panda Guide",
+            [
+                "• Move mouse: fluffy ringed tail trot & follow",
+                "• Left / Right click: adorable stand-up pose!",
+                "• Scroll / Idle: curl striped tail for a cozy nap",
+            ],
+        ),
+        (SpeciesKind::RedPanda, Lang::Ja) => (
+            "レッサーパンダの遊び方",
+            [
+                "• マウス移動：ふわふわ尻尾でとことこ追従",
+                "• 左／右クリック：両手を上げて威嚇ポーズ！",
+                "• スクロール／待機：縞尻尾を巻いてうとうと",
+            ],
+        ),
+        (SpeciesKind::Sparrow, Lang::ZhTw) => (
+            "球雀夥伴互動指南",
+            [
+                "• 移動滑鼠：圓滾滾雙腳彈跳與拍翅飛撲",
+                "• 左鍵／右鍵：啾啾啄地板、蓬鬆抖毛",
+                "• 靜止休息：縮成超肥麻雀球閉眼打盹",
+            ],
+        ),
+        (SpeciesKind::Sparrow, Lang::En) => (
+            "Plump Sparrow Guide",
+            [
+                "• Move mouse: bouncy hops & quick wing flutter",
+                "• Left / Right click: cheerful peck & fluff shake",
+                "• Idle rest: puffs into a round sleepy borb",
+            ],
+        ),
+        (SpeciesKind::Sparrow, Lang::Ja) => (
+            "ふっくらすずめの遊び方",
+            [
+                "• マウス移動：ぴょんぴょん跳ねてパタパタ飛行",
+                "• 左／右クリック：ちゅんちゅんつついて羽ばたき",
+                "• 待機時：まんまるふくら雀になってお昼寝",
+            ],
+        ),
+        _ => ("", ["", "", ""]),
+    }
+}
+
+/// Live cat-head avatar reflecting the active base coat, custom 4-channel colors, and eye style.
+fn draw_live_appearance_avatar(
+    pm: &mut Pixmap,
+    cx: f32,
+    cy: f32,
+    coat: Coat,
+    appearance: &AppearanceConfig,
+    d: f32,
+) {
+    let r = 22.5 * d;
+    fill_circle(pm, cx, cy, r, Color::WHITE, None);
+    stroke_circle(pm, cx, cy, r, 1.35 * d, Color::from_rgba8(226, 214, 188, 255));
+
+    let fur_rgb = appearance
+        .colors
+        .fur
+        .unwrap_or_else(|| default_slot_rgb(coat, ColorSlot::Fur));
+    let stripe_rgb = appearance
+        .colors
+        .stripe
+        .unwrap_or_else(|| default_slot_rgb(coat, ColorSlot::Stripe));
+    let bib_rgb = appearance
+        .colors
+        .bib
+        .unwrap_or_else(|| default_slot_rgb(coat, ColorSlot::Bib));
+    let eye_l_rgb = appearance
+        .colors
+        .eye_l
+        .unwrap_or_else(|| default_slot_rgb(coat, ColorSlot::EyeL));
+    let eye_r_rgb = appearance
+        .colors
+        .eye_r
+        .unwrap_or_else(|| default_slot_rgb(coat, ColorSlot::EyeR));
+
+    let fur = Color::from_rgba8(fur_rgb[0], fur_rgb[1], fur_rgb[2], 255);
+    let stripe = Color::from_rgba8(stripe_rgb[0], stripe_rgb[1], stripe_rgb[2], 255);
+    let bib = Color::from_rgba8(bib_rgb[0], bib_rgb[1], bib_rgb[2], 255);
+    let eye_l = Color::from_rgba8(eye_l_rgb[0], eye_l_rgb[1], eye_l_rgb[2], 255);
+    let eye_r = Color::from_rgba8(eye_r_rgb[0], eye_r_rgb[1], eye_r_rgb[2], 255);
+    let luma = 0.299 * fur_rgb[0] as f32 + 0.587 * fur_rgb[1] as f32 + 0.114 * fur_rgb[2] as f32;
+    let rim = if luma > 210.0 {
+        Color::from_rgba8(64, 68, 78, 255)
+    } else {
+        Color::from_rgba8(248, 248, 250, 255)
+    };
+
+    let s = d * 1.32;
+    let ear_top = if coat.is_maine_coon() { cy - 12.2 * s } else { cy - 10.2 * s };
+    let draw_ears = |pm: &mut Pixmap, pad: f32, col: Color| {
+        for side in [-1.0_f32, 1.0] {
+            let mut pb = PathBuilder::new();
+            pb.move_to(cx + side * 2.2 * s, cy - 3.6 * s);
+            pb.line_to(cx + side * 7.8 * s, ear_top - pad * 0.35);
+            pb.line_to(cx + side * 8.6 * s, cy + 1.4 * s);
+            pb.close();
+            if let Some(path) = pb.finish() {
+                let mut paint = Paint::default();
+                paint.set_color(col);
+                paint.anti_alias = true;
+                if pad > 0.0 {
+                    let st = Stroke {
+                        width: pad * 2.0,
+                        line_join: LineJoin::Round,
+                        ..Stroke::default()
+                    };
+                    pm.stroke_path(&path, &paint, &st, Transform::identity(), None);
+                }
+                pm.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+            }
+        }
+    };
+
+    draw_ears(pm, 1.15 * s, rim);
+    fill_circle(pm, cx, cy + 2.0 * s, 9.5 * s, rim, None);
+    draw_ears(pm, 0.0, fur);
+    fill_circle(pm, cx, cy + 2.0 * s, 8.4 * s, fur, None);
+
+    if let Some(head_path) = PathBuilder::from_circle(cx, cy + 2.0 * s, 8.4 * s) {
+        if let Some(mut mask) = Mask::new(pm.width(), pm.height()) {
+            mask.fill_path(&head_path, FillRule::Winding, true, Transform::identity());
+            // Show subtle custom bib chin if customized or Maine Coon
+            if appearance.colors.bib.is_some() || coat.is_maine_coon() {
+                fill_circle(pm, cx, cy + 8.4 * s, 5.2 * s, bib, Some(&mask));
+            }
+            // Show forehead stripes if customized or tabby/Maine Coon
+            if appearance.colors.stripe.is_some() || coat == Coat::Orange || coat.is_maine_coon() {
+                for dx in [-2.4_f32, 0.0, 2.4] {
+                    stroke_line(
+                        pm,
+                        cx + dx * s,
+                        cy - 6.0 * s,
+                        cx + dx * 0.7 * s,
+                        cy - 2.2 * s,
+                        1.15 * s,
+                        stripe,
+                        Some(&mask),
+                    );
+                }
+            } else if coat == Coat::Calico {
+                fill_circle(pm, cx - 5.0 * s, cy - 2.6 * s, 4.6 * s, Color::from_rgba8(32, 30, 34, 255), Some(&mask));
+                fill_circle(pm, cx + 5.0 * s, cy - 2.2 * s, 4.2 * s, Color::from_rgba8(234, 134, 48, 255), Some(&mask));
+            }
+        }
+    }
+    if luma > 180.0 || coat == Coat::MaineCoon {
+        stroke_circle(pm, cx, cy + 2.0 * s, 8.4 * s, 0.85 * s, Color::from_rgba8(56, 62, 74, 210));
+    }
+
+    // Live Eye Style preview with independent Left & Right eye colors (Heterochromia)
+    // and 2-parameter Shape (Elliptic/Circle) × Fill (Hollow/Filled)!
+    let dark_pupil = Color::from_rgba8(20, 22, 28, 255);
+    let (erx, ery) = match appearance.eye_style.shape {
+        EyeShape::Elliptic => (1.85 * s, 2.55 * s),
+        EyeShape::Circle => (2.20 * s, 2.20 * s),
+    };
+    for side in [-1.0_f32, 1.0] {
+        let ex = cx + side * 3.3 * s;
+        let ey = cy + 2.2 * s;
+        let eye = if side < 0.0 { eye_l } else { eye_r };
+        if let Some(p) = PathBuilder::from_circle(0.0, 0.0, 1.0) {
+            let xf = Transform::from_scale(erx, ery).post_translate(ex, ey);
+            match appearance.eye_style.fill {
+                EyeFill::Hollow => {
+                    let mut pt = Paint::default();
+                    pt.set_color(dark_pupil);
+                    pt.anti_alias = true;
+                    pm.fill_path(&p, &pt, FillRule::Winding, xf, None);
+                    let mut sp = Paint::default();
+                    sp.set_color(eye);
+                    sp.anti_alias = true;
+                    let st = Stroke { width: (0.95 * s) / ery, ..Stroke::default() };
+                    pm.stroke_path(&p, &sp, &st, xf, None);
+                }
+                EyeFill::Filled => {
+                    let mut pt = Paint::default();
+                    pt.set_color(eye);
+                    pt.anti_alias = true;
+                    pm.fill_path(&p, &pt, FillRule::Winding, xf, None);
+                }
+            }
+        }
     }
 }
 
 /// Renders the modern 2-tab HiDPI **にゃんタッチ (NyanTouch)** settings popover panel
-/// with trilingual support (`繁中` / `EN` / `日本語`) and live Appearance customization!
+/// with trilingual support (`繁中` / `EN` / `日本語`), context-aware layout, and live Appearance customization!
 pub fn render_panel(pm: &mut Pixmap, state: &PanelState, dpi_scale: f32) {
     pm.fill(Color::TRANSPARENT);
     let d = dpi_scale.clamp(1.0, 2.5);
@@ -783,7 +1456,8 @@ pub fn render_panel(pm: &mut Pixmap, state: &PanelState, dpi_scale: f32) {
         Lang::Ja => FontFamily::YuGothic,
     };
 
-    // 1. Soft multi-layered drop shadow
+    // 1. Soft multi-layered drop shadow (context-aware compact height on General tab!)
+    let card_h = card_height_for(state.tab);
     for i in 0..8 {
         let t = i as f32 / 7.0;
         let pad = 1.5 + t * 8.5;
@@ -793,20 +1467,20 @@ pub fn render_panel(pm: &mut Pixmap, state: &PanelState, dpi_scale: f32) {
             sc(CARD_X - pad * 0.5),
             sc(CARD_Y + 2.0 - pad * 0.25),
             sc(CARD_W + pad),
-            sc(CARD_H + pad),
+            sc(card_h + pad),
             sc(CARD_R + pad * 0.4),
             Color::from_rgba8(16, 20, 32, alpha),
         );
     }
 
     // 2. 100% solid white rounded card + subtle border
-    fill_rrect(pm, sc(CARD_X), sc(CARD_Y), sc(CARD_W), sc(CARD_H), sc(CARD_R), Color::from_rgba8(252, 253, 255, 255));
+    fill_rrect(pm, sc(CARD_X), sc(CARD_Y), sc(CARD_W), sc(card_h), sc(CARD_R), Color::from_rgba8(252, 253, 255, 255));
     stroke_rrect(
         pm,
         sc(CARD_X + 0.5),
         sc(CARD_Y + 0.5),
         sc(CARD_W - 1.0),
-        sc(CARD_H - 1.0),
+        sc(card_h - 1.0),
         sc(CARD_R),
         sc(1.0),
         Color::from_rgba8(216, 222, 232, 255),
@@ -816,7 +1490,21 @@ pub fn render_panel(pm: &mut Pixmap, state: &PanelState, dpi_scale: f32) {
     let ink_sub = (106, 114, 130, 255);
     let ink_body = (34, 38, 48, 255);
 
-    // 3. Header: にゃんタッチ title + NyanTouch subtitle + Trilingual cycle button
+    // 3. Header: subtle top drag grip + にゃんタッチ title + NyanTouch · F9 subtitle + Language Dropdown pill
+    let grip_col = if state.drag == DragMode::MovePanel || state.hover == PanelTarget::HeaderDrag {
+        Color::from_rgba8(178, 186, 202, 255)
+    } else {
+        Color::from_rgba8(218, 223, 234, 255)
+    };
+    fill_rrect(
+        pm,
+        sc(CARD_X + CARD_W * 0.5 - 16.0),
+        sc(CARD_Y + 4.5),
+        sc(32.0),
+        sc(3.2),
+        sc(1.6),
+        grip_col,
+    );
     draw_text(
         pm,
         "にゃんタッチ",
@@ -832,33 +1520,39 @@ pub fn render_panel(pm: &mut Pixmap, state: &PanelState, dpi_scale: f32) {
     );
     draw_text(
         pm,
-        "NyanTouch",
+        "NyanTouch · F9",
         si(CARD_X + 20.0),
         si(CARD_Y + 35.0),
-        si(120.0),
+        si(150.0),
         si(18.0),
-        si(13.0),
+        si(12.5),
         false,
         Align::Left,
         ink_sub,
         FontFamily::SegoeUi,
     );
 
-    let lang_bg = if state.hover == PanelTarget::LangBtn {
+    let lang_bg = if state.lang_menu_open {
+        Color::from_rgba8(254, 246, 228, 255)
+    } else if state.hover == PanelTarget::LangBtn {
         Color::from_rgba8(228, 233, 243, 255)
     } else {
         Color::from_rgba8(241, 243, 248, 255)
     };
-    fill_rrect(pm, sc(CARD_X + CARD_W - 96.0), sc(CARD_Y + 15.0), sc(78.0), sc(30.0), sc(15.0), lang_bg);
+    fill_rrect(pm, sc(LANG_BTN_X), sc(LANG_BTN_Y), sc(LANG_BTN_W), sc(LANG_BTN_H), sc(15.0), lang_bg);
     stroke_rrect(
         pm,
-        sc(CARD_X + CARD_W - 96.0),
-        sc(CARD_Y + 15.0),
-        sc(78.0),
-        sc(30.0),
+        sc(LANG_BTN_X),
+        sc(LANG_BTN_Y),
+        sc(LANG_BTN_W),
+        sc(LANG_BTN_H),
         sc(15.0),
-        sc(1.0),
-        Color::from_rgba8(218, 223, 234, 255),
+        sc(if state.lang_menu_open { 1.6 } else { 1.0 }),
+        if state.lang_menu_open {
+            Color::from_rgba8(232, 158, 32, 255)
+        } else {
+            Color::from_rgba8(218, 223, 234, 255)
+        },
     );
     let (lang_txt, lang_font) = match state.lang {
         Lang::ZhTw => ("繁中", FontFamily::JhengHei),
@@ -868,18 +1562,47 @@ pub fn render_panel(pm: &mut Pixmap, state: &PanelState, dpi_scale: f32) {
     draw_text(
         pm,
         lang_txt,
-        si(CARD_X + CARD_W - 96.0),
-        si(CARD_Y + 15.0),
-        si(78.0),
-        si(30.0),
-        si(13.5),
+        si(LANG_BTN_X + 4.0),
+        si(LANG_BTN_Y),
+        si(LANG_BTN_W - 22.0),
+        si(LANG_BTN_H),
+        si(13.0),
         true,
         Align::Center,
-        (54, 62, 78, 255),
+        if state.lang_menu_open { (172, 106, 12, 255) } else { (54, 62, 78, 255) },
         lang_font,
     );
+    // Crisp vector chevron indicator (▾ closed / ▴ open)
+    let chev_cx = LANG_BTN_X + LANG_BTN_W - 15.0;
+    let chev_cy = LANG_BTN_Y + LANG_BTN_H * 0.5;
+    let chev_col = if state.lang_menu_open {
+        Color::from_rgba8(194, 122, 16, 255)
+    } else {
+        Color::from_rgba8(102, 110, 128, 255)
+    };
+    let chev_dir = if state.lang_menu_open { -1.0_f32 } else { 1.0_f32 };
+    stroke_line(
+        pm,
+        sc(chev_cx - 3.6),
+        sc(chev_cy - 1.6 * chev_dir),
+        sc(chev_cx),
+        sc(chev_cy + 2.2 * chev_dir),
+        sc(1.6),
+        chev_col,
+        None,
+    );
+    stroke_line(
+        pm,
+        sc(chev_cx),
+        sc(chev_cy + 2.2 * chev_dir),
+        sc(chev_cx + 3.6),
+        sc(chev_cy - 1.6 * chev_dir),
+        sc(1.6),
+        chev_col,
+        None,
+    );
 
-    // 4. Segmented 2-Tab Bar (基本 / 外觀)
+    // 4. Segmented 2-Tab Bar (基本設定 / 外觀調色)
     fill_rrect(pm, sc(CARD_X + 14.0), sc(TAB_Y - 2.0), sc(CARD_W - 28.0), sc(TAB_H + 4.0), sc(12.0), Color::from_rgba8(238, 241, 247, 255));
     let half_tab = (CARD_W - 36.0) * 0.5;
     for (tab_kind, tx, label) in [
@@ -934,15 +1657,40 @@ pub fn render_panel(pm: &mut Pixmap, state: &PanelState, dpi_scale: f32) {
                 Lang::En => "Companion",
                 Lang::Ja => "パートナー",
             };
-            draw_text(pm, sp_hdr, si(CARD_X + 18.0), si(CARD_Y + 102.0), si(120.0), si(20.0), si(13.5), true, Align::Left, ink_sub, ui_font);
+            draw_text(pm, sp_hdr, si(CARD_X + 18.0), si(CARD_Y + 96.0), si(100.0), si(18.0), si(13.0), true, Align::Left, ink_sub, ui_font);
+            let active_summary = match state.species {
+                SpeciesKind::Cat => {
+                    let cname = coat_label(state.coat, state.lang);
+                    if !state.appearance.colors.is_empty() {
+                        match state.lang {
+                            Lang::ZhTw => format!("{} · {} (自訂)", species_label(state.species, state.lang), cname),
+                            Lang::En => format!("{} · {} (Custom)", species_label(state.species, state.lang), cname),
+                            Lang::Ja => format!("{} · {} (カスタム)", species_label(state.species, state.lang), cname),
+                        }
+                    } else {
+                        format!("{} · {}", species_label(state.species, state.lang), cname)
+                    }
+                }
+                SpeciesKind::Shark => format!(
+                    "{} · {}",
+                    species_label(state.species, state.lang),
+                    shark_variant_label(state.shark_variant, state.lang)
+                ),
+                SpeciesKind::Sparrow => format!(
+                    "{} · {}",
+                    species_label(state.species, state.lang),
+                    sparrow_variant_label(state.sparrow_variant, state.lang)
+                ),
+                SpeciesKind::RedPanda => species_label(state.species, state.lang).to_string(),
+            };
             draw_text(
                 pm,
-                species_label(state.species, state.lang),
-                si(CARD_X + 140.0),
-                si(CARD_Y + 102.0),
-                si(CARD_W - 158.0),
-                si(20.0),
-                si(13.5),
+                &active_summary,
+                si(CARD_X + 96.0),
+                si(CARD_Y + 96.0),
+                si(CARD_W - 114.0),
+                si(18.0),
+                si(12.5),
                 true,
                 Align::Right,
                 (194, 122, 16, 255),
@@ -976,12 +1724,12 @@ pub fn render_panel(pm: &mut Pixmap, state: &PanelState, dpi_scale: f32) {
                         Color::from_rgba8(222, 227, 236, 255)
                     },
                 );
-                draw_species_mini_icon(pm, sc(sx + sp_w * 0.5), sc(SPECIES_ROW_Y + 15.5), sp, d);
+                draw_species_mini_icon(pm, sc(sx + sp_w * 0.5), sc(SPECIES_ROW_Y + 16.5), sp, d);
                 draw_text(
                     pm,
                     species_label(sp, state.lang),
                     si(sx),
-                    si(SPECIES_ROW_Y + 26.0),
+                    si(SPECIES_ROW_Y + 27.5),
                     si(sp_w),
                     si(18.0),
                     si(11.5),
@@ -990,175 +1738,273 @@ pub fn render_panel(pm: &mut Pixmap, state: &PanelState, dpi_scale: f32) {
                     if selected { (172, 106, 12, 255) } else { (68, 76, 92, 255) },
                     ui_font,
                 );
+
+                // Crisp corner variant-count badge (`6` / `4` / `8`) indicating radial wheel!
+                let count = species_style_count(sp);
+                if count > 1 {
+                    let badge_x = sx + sp_w - 9.5;
+                    let badge_y = SPECIES_ROW_Y + 9.0;
+                    fill_circle(
+                        pm,
+                        sc(badge_x),
+                        sc(badge_y),
+                        sc(7.2),
+                        if selected {
+                            Color::from_rgba8(232, 158, 32, 255)
+                        } else {
+                            Color::from_rgba8(226, 231, 241, 255)
+                        },
+                        None,
+                    );
+                    let num_s = format!("{count}");
+                    draw_text(
+                        pm,
+                        &num_s,
+                        si(badge_x - 7.5),
+                        si(badge_y - 7.5),
+                        si(15.0),
+                        si(15.0),
+                        si(10.0),
+                        true,
+                        Align::Center,
+                        if selected { (255, 255, 255, 255) } else { (92, 100, 118, 255) },
+                        FontFamily::SegoeUi,
+                    );
+                }
             }
 
-            // Section 1: Cat Coat Swatches (clicking any swatch automatically switches to Cat!)
-            let coat_hdr = match state.lang {
-                Lang::ZhTw => "貓咪毛色",
-                Lang::En => "Cat Coat",
-                Lang::Ja => "ねこの毛色",
-            };
-            draw_text(pm, coat_hdr, si(CARD_X + 18.0), si(CARD_Y + 178.0), si(100.0), si(22.0), si(13.5), true, Align::Left, ink_sub, ui_font);
-            let active_coat_txt = if state.species != SpeciesKind::Cat {
-                match state.lang {
-                    Lang::ZhTw => "點選即可切回貓咪".to_string(),
-                    Lang::En => "Click to switch to Cat".to_string(),
-                    Lang::Ja => "クリックでねこへ".to_string(),
-                }
-            } else if !state.appearance.colors.is_empty() {
-                match state.lang {
-                    Lang::ZhTw => format!("{} (自訂)", coat_label(state.coat, state.lang)),
-                    Lang::En => format!("{} (Custom)", coat_label(state.coat, state.lang)),
-                    Lang::Ja => format!("{} (カスタム)", coat_label(state.coat, state.lang)),
-                }
-            } else {
-                coat_label(state.coat, state.lang).to_string()
-            };
-            draw_text(
-                pm,
-                &active_coat_txt,
-                si(CARD_X + 112.0),
-                si(CARD_Y + 178.0),
-                si(CARD_W - 130.0),
-                si(22.0),
-                si(12.5),
-                state.species == SpeciesKind::Cat,
-                Align::Right,
-                if state.species == SpeciesKind::Cat { (194, 122, 16, 255) } else { ink_sub },
-                ui_font,
-            );
-
-            for (idx, &coat) in ALL_COATS.iter().enumerate() {
-                let (cx, cy) = coat_center(idx);
-                draw_coat_swatch(
-                    pm,
-                    sc(cx),
-                    sc(cy),
-                    coat,
-                    state.species == SpeciesKind::Cat && state.coat == coat,
-                    state.hover == PanelTarget::Coat(coat),
-                    d,
-                );
-            }
-
-            // Continuous Size Slider
+            // Continuous Size Slider (unified compact Y across all 4 species — zero jumping!)
             let size_hdr = match state.lang {
                 Lang::ZhTw => "大小",
                 Lang::En => "Size",
                 Lang::Ja => "サイズ",
             };
-            draw_text(pm, size_hdr, si(CARD_X + 18.0), si(CARD_Y + 246.0), si(86.0), si(24.0), si(14.0), true, Align::Left, ink_sub, ui_font);
+            draw_text(pm, size_hdr, si(CARD_X + 18.0), si(SIZE_HDR_Y), si(86.0), si(22.0), si(13.5), true, Align::Left, ink_sub, ui_font);
 
             let pct = (state.scale * 100.0).round() as i32;
             let is_default = (state.scale - SCALE_LARGE).abs() < 0.025;
-            let pct_str = format!("{pct}%");
-            let reset_bg = if state.hover == PanelTarget::SizeReset {
-                Color::from_rgba8(252, 240, 214, 255)
+            if !is_default {
+                let r_bg = if state.hover == PanelTarget::SizeReset {
+                    Color::from_rgba8(252, 240, 214, 255)
+                } else {
+                    Color::from_rgba8(242, 244, 248, 255)
+                };
+                fill_rrect(pm, sc(CARD_X + CARD_W - 114.0), sc(SIZE_HDR_Y), sc(24.0), sc(22.0), sc(11.0), r_bg);
+                draw_text(
+                    pm,
+                    "↺",
+                    si(CARD_X + CARD_W - 114.0),
+                    si(SIZE_HDR_Y),
+                    si(24.0),
+                    si(22.0),
+                    si(13.0),
+                    true,
+                    Align::Center,
+                    (148, 108, 42, 255),
+                    FontFamily::SegoeUi,
+                );
+            }
+
+            let pct_str = if state.editing_size {
+                format!("{}|%", state.size_input_str())
+            } else {
+                format!("{pct}%")
+            };
+            let input_bg = if state.editing_size {
+                Color::WHITE
+            } else if state.hover == PanelTarget::SizeInput {
+                Color::from_rgba8(254, 246, 228, 255)
             } else {
                 Color::from_rgba8(242, 244, 248, 255)
             };
-            fill_rrect(pm, sc(CARD_X + CARD_W - 84.0), sc(CARD_Y + 246.0), sc(66.0), sc(24.0), sc(12.0), reset_bg);
+            fill_rrect(pm, sc(CARD_X + CARD_W - 86.0), sc(SIZE_HDR_Y), sc(68.0), sc(22.0), sc(11.0), input_bg);
+            if state.editing_size || state.hover == PanelTarget::SizeInput {
+                stroke_rrect(
+                    pm,
+                    sc(CARD_X + CARD_W - 86.0),
+                    sc(SIZE_HDR_Y),
+                    sc(68.0),
+                    sc(22.0),
+                    sc(11.0),
+                    sc(if state.editing_size { 1.7 } else { 1.0 }),
+                    Color::from_rgba8(232, 158, 32, 255),
+                );
+            }
             draw_text(
                 pm,
                 &pct_str,
-                si(CARD_X + CARD_W - 84.0),
-                si(CARD_Y + 246.0),
-                si(66.0),
-                si(24.0),
-                si(14.0),
+                si(CARD_X + CARD_W - 86.0),
+                si(SIZE_HDR_Y),
+                si(68.0),
+                si(22.0),
+                si(13.0),
                 true,
                 Align::Center,
-                if is_default { (82, 90, 108, 255) } else { (194, 122, 16, 255) },
+                if state.editing_size || !is_default { (186, 114, 12, 255) } else { (82, 90, 108, 255) },
                 FontFamily::SegoeUi,
             );
 
             let t = ((state.scale - SCALE_MIN) / (SCALE_MAX - SCALE_MIN)).clamp(0.0, 1.0);
             let knob_x = SLIDER_X0 + t * (SLIDER_X1 - SLIDER_X0);
-            stroke_line(pm, sc(SLIDER_X0), sc(SLIDER_Y), sc(SLIDER_X1), sc(SLIDER_Y), sc(6.5), Color::from_rgba8(226, 230, 238, 255), None);
-            stroke_line(pm, sc(SLIDER_X0), sc(SLIDER_Y), sc(knob_x), sc(SLIDER_Y), sc(6.5), Color::from_rgba8(236, 162, 36, 255), None);
+            stroke_line(pm, sc(SLIDER_X0), sc(SLIDER_Y_GEN), sc(SLIDER_X1), sc(SLIDER_Y_GEN), sc(6.5), Color::from_rgba8(226, 230, 238, 255), None);
+            stroke_line(pm, sc(SLIDER_X0), sc(SLIDER_Y_GEN), sc(knob_x), sc(SLIDER_Y_GEN), sc(6.5), Color::from_rgba8(236, 162, 36, 255), None);
 
             let def_t = (SCALE_LARGE - SCALE_MIN) / (SCALE_MAX - SCALE_MIN);
             let def_x = SLIDER_X0 + def_t * (SLIDER_X1 - SLIDER_X0);
-            fill_circle(pm, sc(def_x), sc(SLIDER_Y + 11.5), sc(2.0), Color::from_rgba8(186, 192, 206, 255), None);
+            fill_circle(pm, sc(def_x), sc(SLIDER_Y_GEN + 11.0), sc(2.0), Color::from_rgba8(186, 192, 206, 255), None);
 
             let thumb_r = if state.drag == DragMode::Size || state.hover == PanelTarget::SizeSlider {
-                10.0
+                9.8
             } else {
-                9.2
+                9.0
             };
-            fill_circle(pm, sc(knob_x), sc(SLIDER_Y + 1.5), sc(thumb_r + 1.0), Color::from_rgba8(0, 0, 0, 34), None);
-            fill_circle(pm, sc(knob_x), sc(SLIDER_Y), sc(thumb_r), Color::WHITE, None);
-            stroke_circle(pm, sc(knob_x), sc(SLIDER_Y), sc(thumb_r), sc(2.2), Color::from_rgba8(232, 158, 32, 255));
+            fill_circle(pm, sc(knob_x), sc(SLIDER_Y_GEN + 1.5), sc(thumb_r + 1.0), Color::from_rgba8(0, 0, 0, 34), None);
+            fill_circle(pm, sc(knob_x), sc(SLIDER_Y_GEN), sc(thumb_r), Color::WHITE, None);
+            stroke_circle(pm, sc(knob_x), sc(SLIDER_Y_GEN), sc(thumb_r), sc(2.2), Color::from_rgba8(232, 158, 32, 255));
 
-            // Drag Style Segmented Row (Yarn Ball / Cardboard Scratch)
-            let drag_hdr = match state.lang {
-                Lang::ZhTw => "拖曳互動",
-                Lang::En => "Drag Action",
-                Lang::Ja => "ドラッグ",
-            };
-            draw_text(
-                pm,
-                drag_hdr,
-                si(CARD_X + 18.0),
-                si(DRAG_ROW_Y),
-                si(120.0),
-                si(32.0),
-                si(14.5),
-                false,
-                Align::Left,
-                ink_body,
-                ui_font,
-            );
-            let pill_x = CARD_X + CARD_W - 182.0;
-            let pill_w = 80.0;
-            fill_rrect(
-                pm,
-                sc(pill_x - 2.0),
-                sc(DRAG_ROW_Y),
-                sc(pill_w * 2.0 + 8.0),
-                sc(32.0),
-                sc(11.0),
-                Color::from_rgba8(238, 241, 247, 255),
-            );
-            for (ds, bx, lbl) in [
-                (
-                    DragStyle::YarnBall,
-                    pill_x,
-                    match state.lang {
-                        Lang::ZhTw => "毛線球",
-                        Lang::En => "Yarn",
-                        Lang::Ja => "毛糸玉",
-                    },
-                ),
-                (
-                    DragStyle::Cardboard,
-                    pill_x + pill_w + 4.0,
-                    match state.lang {
-                        Lang::ZhTw => "厚紙板",
-                        Lang::En => "Cardboard",
-                        Lang::Ja => "段ボール",
-                    },
-                ),
-            ] {
-                let active = state.drag_style == ds;
-                let hovered = state.hover == PanelTarget::DragStyleBtn(ds);
-                if active {
-                    fill_rrect(pm, sc(bx), sc(DRAG_ROW_Y + 2.0), sc(pill_w), sc(28.0), sc(9.0), Color::from_rgba8(254, 246, 228, 255));
-                    stroke_rrect(pm, sc(bx), sc(DRAG_ROW_Y + 2.0), sc(pill_w), sc(28.0), sc(9.0), sc(1.6), Color::from_rgba8(232, 158, 32, 255));
-                } else if hovered {
-                    fill_rrect(pm, sc(bx), sc(DRAG_ROW_Y + 2.0), sc(pill_w), sc(28.0), sc(9.0), Color::from_rgba8(245, 247, 251, 255));
-                }
+            // Drag Action Row (Cat) OR compact 1-line Companion Tip Pill (Shark / RedPanda / Sparrow)
+            if state.species == SpeciesKind::Cat {
+                let drag_hdr = match state.lang {
+                    Lang::ZhTw => "拖曳互動",
+                    Lang::En => "Drag Action",
+                    Lang::Ja => "ドラッグ",
+                };
                 draw_text(
                     pm,
-                    lbl,
-                    si(bx),
-                    si(DRAG_ROW_Y + 2.0),
-                    si(pill_w),
-                    si(28.0),
-                    si(12.5),
-                    active,
+                    drag_hdr,
+                    si(CARD_X + 18.0),
+                    si(DRAG_ROW_Y),
+                    si(120.0),
+                    si(32.0),
+                    si(14.0),
+                    false,
+                    Align::Left,
+                    ink_body,
+                    ui_font,
+                );
+                let pill_x = CARD_X + CARD_W - 182.0;
+                let pill_w = 80.0;
+                fill_rrect(
+                    pm,
+                    sc(pill_x - 2.0),
+                    sc(DRAG_ROW_Y),
+                    sc(pill_w * 2.0 + 8.0),
+                    sc(32.0),
+                    sc(11.0),
+                    Color::from_rgba8(238, 241, 247, 255),
+                );
+                for (ds, bx, lbl) in [
+                    (
+                        DragStyle::YarnBall,
+                        pill_x,
+                        match state.lang {
+                            Lang::ZhTw => "毛線球",
+                            Lang::En => "Yarn",
+                            Lang::Ja => "毛糸玉",
+                        },
+                    ),
+                    (
+                        DragStyle::Cardboard,
+                        pill_x + pill_w + 4.0,
+                        match state.lang {
+                            Lang::ZhTw => "厚紙板",
+                            Lang::En => "Cardboard",
+                            Lang::Ja => "段ボール",
+                        },
+                    ),
+                ] {
+                    let active = state.drag_style == ds;
+                    let hovered = state.hover == PanelTarget::DragStyleBtn(ds);
+                    if active {
+                        fill_rrect(pm, sc(bx), sc(DRAG_ROW_Y + 2.0), sc(pill_w), sc(28.0), sc(9.0), Color::from_rgba8(254, 246, 228, 255));
+                        stroke_rrect(pm, sc(bx), sc(DRAG_ROW_Y + 2.0), sc(pill_w), sc(28.0), sc(9.0), sc(1.6), Color::from_rgba8(232, 158, 32, 255));
+                    } else if hovered {
+                        fill_rrect(pm, sc(bx), sc(DRAG_ROW_Y + 2.0), sc(pill_w), sc(28.0), sc(9.0), Color::from_rgba8(245, 247, 251, 255));
+                    }
+                    draw_text(
+                        pm,
+                        lbl,
+                        si(bx),
+                        si(DRAG_ROW_Y + 2.0),
+                        si(pill_w),
+                        si(28.0),
+                        si(12.5),
+                        active,
+                        Align::Center,
+                        if active { (172, 106, 12, 255) } else { (88, 96, 112, 255) },
+                        ui_font,
+                    );
+                }
+            } else {
+                let (tip_bg, tip_border, tip_fg, tip_txt) = match (state.species, state.lang) {
+                    (SpeciesKind::Shark, Lang::ZhTw) => (
+                        Color::from_rgba8(236, 246, 254, 255),
+                        Color::from_rgba8(192, 222, 246, 255),
+                        (42, 102, 158, 255),
+                        "點擊咬一口 · 滾輪桶滾 · 待機背鰭水波巡航",
+                    ),
+                    (SpeciesKind::Shark, Lang::En) => (
+                        Color::from_rgba8(236, 246, 254, 255),
+                        Color::from_rgba8(192, 222, 246, 255),
+                        (42, 102, 158, 255),
+                        "Click: Bite · Wheel: Barrel Roll · Idle: Fin Cruise",
+                    ),
+                    (SpeciesKind::Shark, Lang::Ja) => (
+                        Color::from_rgba8(236, 246, 254, 255),
+                        Color::from_rgba8(192, 222, 246, 255),
+                        (42, 102, 158, 255),
+                        "クリック: 噛む · ホイール: バレルロール · 待機: 巡航",
+                    ),
+                    (SpeciesKind::RedPanda, Lang::ZhTw) => (
+                        Color::from_rgba8(254, 244, 234, 255),
+                        Color::from_rgba8(244, 212, 184, 255),
+                        (176, 86, 28, 255),
+                        "點擊站立舉手威嚇 · 滾輪翻滾 · 捲尾安睡",
+                    ),
+                    (SpeciesKind::RedPanda, Lang::En) => (
+                        Color::from_rgba8(254, 244, 234, 255),
+                        Color::from_rgba8(244, 212, 184, 255),
+                        (176, 86, 28, 255),
+                        "Click: Stand & Threaten · Wheel: Spin · Curl Sleep",
+                    ),
+                    (SpeciesKind::RedPanda, Lang::Ja) => (
+                        Color::from_rgba8(254, 244, 234, 255),
+                        Color::from_rgba8(244, 212, 184, 255),
+                        (176, 86, 28, 255),
+                        "クリック: 威嚇ポーズ · ホイール: 回転 · 丸まり睡眠",
+                    ),
+                    (_, Lang::ZhTw) => (
+                        Color::from_rgba8(248, 244, 236, 255),
+                        Color::from_rgba8(226, 214, 194, 255),
+                        (118, 82, 46, 255),
+                        "蹦跳/振翅 · 點擊連啄 · 滾輪滾球 · 麻糬球睡",
+                    ),
+                    (_, Lang::En) => (
+                        Color::from_rgba8(248, 244, 236, 255),
+                        Color::from_rgba8(226, 214, 194, 255),
+                        (118, 82, 46, 255),
+                        "Hop/Flap · Click: Peck · Wheel: Roll · Puff Sleep",
+                    ),
+                    (_, Lang::Ja) => (
+                        Color::from_rgba8(248, 244, 236, 255),
+                        Color::from_rgba8(226, 214, 194, 255),
+                        (118, 82, 46, 255),
+                        "跳ぶ/羽ばたく · クリック: つつく · 待機: ふくら雀",
+                    ),
+                };
+                fill_rrect(pm, sc(CARD_X + 16.0), sc(DRAG_ROW_Y + 1.0), sc(CARD_W - 32.0), sc(30.0), sc(10.0), tip_bg);
+                stroke_rrect(pm, sc(CARD_X + 16.0), sc(DRAG_ROW_Y + 1.0), sc(CARD_W - 32.0), sc(30.0), sc(10.0), sc(1.0), tip_border);
+                draw_text(
+                    pm,
+                    tip_txt,
+                    si(CARD_X + 20.0),
+                    si(DRAG_ROW_Y + 1.0),
+                    si(CARD_W - 40.0),
+                    si(30.0),
+                    si(11.5),
+                    true,
                     Align::Center,
-                    if active { (172, 106, 12, 255) } else { (88, 96, 112, 255) },
+                    tip_fg,
                     ui_font,
                 );
             }
@@ -1166,177 +2012,392 @@ pub fn render_panel(pm: &mut Pixmap, state: &PanelState, dpi_scale: f32) {
             stroke_line(
                 pm,
                 sc(CARD_X + 16.0),
-                sc(CARD_Y + 342.0),
+                sc(CARD_Y + 268.0),
                 sc(CARD_X + CARD_W - 16.0),
-                sc(CARD_Y + 342.0),
+                sc(CARD_Y + 268.0),
                 sc(1.0),
                 Color::from_rgba8(234, 237, 243, 255),
                 None,
             );
 
-            // 5 Clean Toggle Rows
-            let rows = [
+            // Ultra-compact 1x4 Lit/Unlit Icon Toggle Buttons ("游標" | "音效" | "常駐載入" | "骨架")
+            let tb_w = (CARD_W - 50.0) / 4.0;
+            let toggle_items = [
                 (
                     PanelTarget::ToggleDot,
-                    CARD_Y + 348.0,
                     state.show_dot,
                     match state.lang {
-                        Lang::ZhTw => "游標貼紙定位點",
-                        Lang::En => "Sticker Cursor Dot",
-                        Lang::Ja => "カーソル目印点",
+                        Lang::ZhTw => "游標",
+                        Lang::En => "Cursor",
+                        Lang::Ja => "カーソル",
                     },
                 ),
                 (
                     PanelTarget::ToggleSound,
-                    CARD_Y + 391.0,
                     state.sound_enabled,
                     match state.lang {
-                        Lang::ZhTw => "可愛互動音效",
-                        Lang::En => "Cute Sound Effects",
-                        Lang::Ja => "かわいい効果音",
-                    },
-                ),
-                (
-                    PanelTarget::ToggleRemember,
-                    CARD_Y + 434.0,
-                    state.remember_settings,
-                    match state.lang {
-                        Lang::ZhTw => "記住我的設定",
-                        Lang::En => "Remember Settings",
-                        Lang::Ja => "設定を保存",
+                        Lang::ZhTw => "音效",
+                        Lang::En => "Sound",
+                        Lang::Ja => "効果音",
                     },
                 ),
                 (
                     PanelTarget::ToggleLoad,
-                    CARD_Y + 477.0,
                     state.manual_load,
                     match state.lang {
-                        Lang::ZhTw => "常駐載入動畫",
-                        Lang::En => "Preview Loading",
-                        Lang::Ja => "ローディング表示",
+                        Lang::ZhTw => "常駐載入",
+                        Lang::En => "Loading",
+                        Lang::Ja => "常時読込",
                     },
                 ),
                 (
                     PanelTarget::ToggleBones,
-                    CARD_Y + 520.0,
                     state.show_bones,
                     match state.lang {
-                        Lang::ZhTw => "顯示骨架 (Show bones)",
-                        Lang::En => "Show Bones",
-                        Lang::Ja => "ボーン表示",
+                        Lang::ZhTw => "骨架",
+                        Lang::En => "Bones",
+                        Lang::Ja => "ボーン",
                     },
                 ),
             ];
-
-            for (target, ry, val, label) in rows {
-                let hovered = state.hover == target;
-                if hovered {
-                    fill_rrect(pm, sc(CARD_X + 10.0), sc(ry), sc(CARD_W - 20.0), sc(42.0), sc(10.0), Color::from_rgba8(242, 244, 249, 255));
-                }
-                draw_text(
-                    pm,
-                    label,
-                    si(CARD_X + 18.0),
-                    si(ry),
-                    si(236.0),
-                    si(42.0),
-                    si(15.5),
-                    false,
-                    Align::Left,
-                    ink_body,
-                    ui_font,
-                );
-                draw_toggle_switch(pm, sc(CARD_X + CARD_W - 60.0), sc(ry + 9.5), val, hovered, d);
-            }
-        }
-        PanelTab::Style => {
-            // Section A: 3 Visual Eye Style Cards
-            let eye_hdr = match state.lang {
-                Lang::ZhTw => "眼睛樣式",
-                Lang::En => "Eye Style",
-                Lang::Ja => "目のスタイル",
-            };
-            draw_text(pm, eye_hdr, si(CARD_X + 18.0), si(CARD_Y + 104.0), si(160.0), si(20.0), si(13.5), true, Align::Left, ink_sub, ui_font);
-
-            let ew = (CARD_W - 48.0) / 3.0;
-            for (idx, &es) in ALL_EYE_STYLES.iter().enumerate() {
-                let ex = CARD_X + 16.0 + idx as f32 * (ew + 8.0);
-                let ey = CARD_Y + 128.0;
-                let selected = state.appearance.eye_style == es;
-                let hovered = state.hover == PanelTarget::EyeStyleBtn(es);
-                let bg = if selected {
-                    Color::from_rgba8(254, 246, 228, 255)
+            for (bi, (target, active, lbl)) in toggle_items.iter().enumerate() {
+                let bx = CARD_X + 16.0 + bi as f32 * (tb_w + 6.0);
+                let hovered = state.hover == *target;
+                let bg = if *active {
+                    if hovered {
+                        Color::from_rgba8(253, 236, 198, 255)
+                    } else {
+                        Color::from_rgba8(254, 243, 216, 255)
+                    }
                 } else if hovered {
-                    Color::from_rgba8(241, 244, 250, 255)
+                    Color::from_rgba8(236, 240, 248, 255)
                 } else {
-                    Color::from_rgba8(246, 248, 252, 255)
+                    Color::from_rgba8(244, 246, 251, 255)
                 };
-                fill_rrect(pm, sc(ex), sc(ey), sc(ew), sc(48.0), sc(11.0), bg);
+                fill_rrect(pm, sc(bx), sc(TOGGLE_BAR_Y), sc(tb_w), sc(TOGGLE_BAR_H), sc(11.0), bg);
                 stroke_rrect(
                     pm,
-                    sc(ex),
-                    sc(ey),
-                    sc(ew),
-                    sc(48.0),
+                    sc(bx),
+                    sc(TOGGLE_BAR_Y),
+                    sc(tb_w),
+                    sc(TOGGLE_BAR_H),
                     sc(11.0),
-                    sc(if selected { 2.0 } else { 1.0 }),
-                    if selected {
+                    sc(if *active { 1.8 } else { 1.0 }),
+                    if *active {
                         Color::from_rgba8(232, 158, 32, 255)
                     } else {
-                        Color::from_rgba8(222, 227, 236, 255)
+                        Color::from_rgba8(224, 229, 238, 255)
                     },
                 );
 
-                // Mini live pair-of-eyes preview icon inside each card!
-                let ecx = ex + ew * 0.5;
-                let ecy = ey + 17.0;
-                for side in [-1.0_f32, 1.0] {
-                    let px = sc(ecx + side * 9.0);
-                    let py = sc(ecy);
-                    match es {
-                        EyeStyle::Oval => {
-                            if let Some(p) = PathBuilder::from_circle(0.0, 0.0, 1.0) {
-                                let xf = Transform::from_scale(sc(4.4), sc(6.0)).post_translate(px, py);
-                                let mut pt = Paint::default();
-                                pt.set_color(Color::from_rgba8(22, 24, 30, 255));
-                                pt.anti_alias = true;
-                                pm.fill_path(&p, &pt, FillRule::Winding, xf, None);
-                                let mut sp = Paint::default();
-                                sp.set_color(Color::from_rgba8(236, 174, 38, 255));
-                                sp.anti_alias = true;
-                                let st = Stroke { width: sc(1.7) / sc(6.0), ..Stroke::default() };
-                                pm.stroke_path(&p, &sp, &st, xf, None);
-                            }
+                let icx = sc(bx + tb_w * 0.5);
+                let icy = sc(TOGGLE_BAR_Y + 16.5);
+                let icol = if *active {
+                    Color::from_rgba8(216, 134, 14, 255)
+                } else {
+                    Color::from_rgba8(146, 154, 170, 255)
+                };
+                match bi {
+                    0 => {
+                        // Cursor target dot icon
+                        stroke_circle(pm, icx, icy, sc(5.8), sc(1.6), icol);
+                        fill_circle(pm, icx, icy, sc(2.5), icol, None);
+                    }
+                    1 => {
+                        // Speaker icon (with crisp soundwave when lit, muted slash when unlit)
+                        fill_rrect(pm, icx - sc(6.2), icy - sc(2.8), sc(4.0), sc(5.6), sc(1.0), icol);
+                        let mut pb = PathBuilder::new();
+                        pb.move_to(icx - sc(2.4), icy - sc(2.8));
+                        pb.line_to(icx + sc(2.0), icy - sc(6.0));
+                        pb.line_to(icx + sc(2.0), icy + sc(6.0));
+                        pb.line_to(icx - sc(2.4), icy + sc(2.8));
+                        pb.close();
+                        if let Some(p) = pb.finish() {
+                            let mut pt = Paint::default();
+                            pt.set_color(icol);
+                            pt.anti_alias = true;
+                            pm.fill_path(&p, &pt, FillRule::Winding, Transform::identity(), None);
                         }
-                        EyeStyle::RoundRing => {
-                            fill_circle(pm, px, py, sc(5.4), Color::from_rgba8(22, 24, 30, 255), None);
-                            stroke_circle(pm, px, py, sc(5.4), sc(1.9), Color::from_rgba8(236, 174, 38, 255));
+                        if *active {
+                            stroke_line(pm, icx + sc(4.5), icy - sc(2.6), icx + sc(5.6), icy, sc(1.5), icol, None);
+                            stroke_line(pm, icx + sc(5.6), icy, icx + sc(4.5), icy + sc(2.6), sc(1.5), icol, None);
+                        } else {
+                            stroke_line(pm, icx + sc(4.2), icy - sc(2.4), icx + sc(7.4), icy + sc(2.4), sc(1.4), icol, None);
+                            stroke_line(pm, icx + sc(7.4), icy - sc(2.4), icx + sc(4.2), icy + sc(2.4), sc(1.4), icol, None);
                         }
-                        EyeStyle::SolidDot => {
-                            fill_circle(pm, px, py, sc(5.4), Color::from_rgba8(24, 26, 32, 255), None);
+                    }
+                    2 => {
+                        // 6-spoke mini loading spinner icon
+                        for k in 0..6 {
+                            let a = k as f32 * (std::f32::consts::PI / 3.0);
+                            stroke_line(
+                                pm,
+                                icx + a.cos() * sc(2.7),
+                                icy + a.sin() * sc(2.7),
+                                icx + a.cos() * sc(5.9),
+                                icy + a.sin() * sc(5.9),
+                                sc(1.5),
+                                icol,
+                                None,
+                            );
                         }
+                    }
+                    _ => {
+                        // Mini bone icon
+                        stroke_line(pm, icx - sc(4.5), icy + sc(3.5), icx + sc(4.5), icy - sc(3.5), sc(2.0), icol, None);
+                        fill_circle(pm, icx - sc(5.0), icy + sc(3.8), sc(2.0), icol, None);
+                        fill_circle(pm, icx + sc(5.0), icy - sc(3.8), sc(2.0), icol, None);
                     }
                 }
                 draw_text(
                     pm,
-                    eye_style_label(es, state.lang),
-                    si(ex),
-                    si(ey + 27.0),
-                    si(ew),
-                    si(20.0),
-                    si(12.5),
+                    lbl,
+                    si(bx + 1.0),
+                    si(TOGGLE_BAR_Y + 27.0),
+                    si(tb_w - 2.0),
+                    si(19.0),
+                    si(11.5),
+                    *active,
+                    Align::Center,
+                    if *active { (168, 102, 10, 255) } else { (92, 100, 116, 255) },
+                    ui_font,
+                );
+            }
+        }
+        PanelTab::Style => {
+            // Section 0: Clean Live Cat-Head Preview Banner (shows heterochromia L/R eyes + active slot hex + Sync Eyes)
+            let pv_y = CARD_Y + 96.0;
+            fill_rrect(
+                pm,
+                sc(CARD_X + 16.0),
+                sc(pv_y),
+                sc(CARD_W - 32.0),
+                sc(64.0),
+                sc(12.0),
+                Color::from_rgba8(250, 248, 242, 255),
+            );
+            stroke_rrect(
+                pm,
+                sc(CARD_X + 16.0),
+                sc(pv_y),
+                sc(CARD_W - 32.0),
+                sc(64.0),
+                sc(12.0),
+                sc(1.0),
+                Color::from_rgba8(236, 224, 200, 255),
+            );
+            draw_live_appearance_avatar(
+                pm,
+                sc(CARD_X + 52.0),
+                sc(pv_y + 32.0),
+                state.coat,
+                &state.appearance,
+                d,
+            );
+            let pv_hdr = match state.lang {
+                Lang::ZhTw => format!("即時預覽 · {}", coat_label(state.coat, state.lang)),
+                Lang::En => format!("Preview · {}", coat_label(state.coat, state.lang)),
+                Lang::Ja => format!("プレビュー · {}", coat_label(state.coat, state.lang)),
+            };
+            draw_text(
+                pm,
+                &pv_hdr,
+                si(CARD_X + 86.0),
+                si(pv_y + 8.0),
+                si(CARD_W - 110.0),
+                si(18.0),
+                si(12.0),
+                true,
+                Align::Left,
+                (148, 108, 42, 255),
+                ui_font,
+            );
+            let cur_slot_rgb = hsv_to_rgb(state.hsv.0, state.hsv.1, state.hsv.2);
+            let slot_hex = format!(
+                "{} #{:02X}{:02X}{:02X}",
+                color_slot_label(state.active_slot, state.lang),
+                cur_slot_rgb[0],
+                cur_slot_rgb[1],
+                cur_slot_rgb[2]
+            );
+            fill_circle(
+                pm,
+                sc(CARD_X + 93.0),
+                sc(pv_y + 41.0),
+                sc(5.2),
+                Color::from_rgba8(cur_slot_rgb[0], cur_slot_rgb[1], cur_slot_rgb[2], 255),
+                None,
+            );
+            stroke_circle(
+                pm,
+                sc(CARD_X + 93.0),
+                sc(pv_y + 41.0),
+                sc(5.2),
+                sc(1.0),
+                Color::from_rgba8(170, 166, 158, 255),
+            );
+            draw_text(
+                pm,
+                &slot_hex,
+                si(CARD_X + 103.0),
+                si(pv_y + 31.0),
+                si(126.0),
+                si(20.0),
+                si(11.5),
+                false,
+                Align::Left,
+                (76, 82, 96, 255),
+                ui_font,
+            );
+            // Compact 1-click "Sync Eyes" button (matches both eyes to current eye color!)
+            let sync_x = CARD_X + CARD_W - 96.0;
+            let sync_y = CARD_Y + 126.0;
+            let sync_bg = if state.hover == PanelTarget::SyncEyesBtn {
+                Color::from_rgba8(254, 240, 208, 255)
+            } else {
+                Color::WHITE
+            };
+            fill_rrect(pm, sc(sync_x), sc(sync_y), sc(72.0), sc(22.0), sc(11.0), sync_bg);
+            stroke_rrect(
+                pm,
+                sc(sync_x),
+                sc(sync_y),
+                sc(72.0),
+                sc(22.0),
+                sc(11.0),
+                sc(1.0),
+                Color::from_rgba8(226, 206, 170, 255),
+            );
+            draw_text(
+                pm,
+                match state.lang {
+                    Lang::ZhTw => "雙眼同色",
+                    Lang::En => "Sync Eyes",
+                    Lang::Ja => "両目統一",
+                },
+                si(sync_x),
+                si(sync_y),
+                si(72.0),
+                si(22.0),
+                si(11.0),
+                true,
+                Align::Center,
+                (162, 102, 16, 255),
+                ui_font,
+            );
+
+            // Section A: 2-Parameter Eye Style Controls (Shape: Oval | Circle  +  Fill: Hollow | Filled)
+            let grp_w = (CARD_W - 40.0) * 0.5; // 144.0 each
+            let btn_w = (grp_w - 8.0) * 0.5;   // 68.0 each
+            let ey = CARD_Y + 166.0;
+            let draw_eye_glyph = |pm: &mut Pixmap, px: f32, py: f32, sh: EyeShape, fl: EyeFill, active: bool| {
+                let (rx, ry) = match sh {
+                    EyeShape::Elliptic => (sc(3.4), sc(4.9)),
+                    EyeShape::Circle => (sc(4.3), sc(4.3)),
+                };
+                let ring_col = if active {
+                    Color::from_rgba8(224, 152, 24, 255)
+                } else {
+                    Color::from_rgba8(122, 130, 146, 255)
+                };
+                let fill_col = if active {
+                    Color::from_rgba8(28, 32, 42, 255)
+                } else {
+                    Color::from_rgba8(110, 118, 134, 255)
+                };
+                if let Some(p) = PathBuilder::from_circle(0.0, 0.0, 1.0) {
+                    let xf = Transform::from_scale(rx, ry).post_translate(px, py);
+                    match fl {
+                        EyeFill::Hollow => {
+                            let mut pt = Paint::default();
+                            pt.set_color(Color::from_rgba8(24, 26, 32, if active { 235 } else { 145 }));
+                            pt.anti_alias = true;
+                            pm.fill_path(&p, &pt, FillRule::Winding, xf, None);
+                            let mut sp = Paint::default();
+                            sp.set_color(ring_col);
+                            sp.anti_alias = true;
+                            let st = Stroke { width: sc(1.6) / ry, ..Stroke::default() };
+                            pm.stroke_path(&p, &sp, &st, xf, None);
+                        }
+                        EyeFill::Filled => {
+                            let mut pt = Paint::default();
+                            pt.set_color(fill_col);
+                            pt.anti_alias = true;
+                            pm.fill_path(&p, &pt, FillRule::Winding, xf, None);
+                        }
+                    }
+                }
+            };
+
+            // Group 1 (Left): Eye Shape — Elliptic | Circle
+            let sh_gx = CARD_X + 16.0;
+            fill_rrect(pm, sc(sh_gx), sc(ey), sc(grp_w), sc(40.0), sc(11.0), Color::from_rgba8(239, 242, 248, 255));
+            for (idx, &sh) in ALL_EYE_SHAPES.iter().enumerate() {
+                let bx = sh_gx + 3.0 + idx as f32 * (btn_w + 2.0);
+                let by = ey + 2.5;
+                let selected = state.appearance.eye_style.shape == sh;
+                let hovered = state.hover == PanelTarget::EyeShapeBtn(sh);
+                if selected {
+                    fill_rrect(pm, sc(bx), sc(by), sc(btn_w), sc(35.0), sc(9.0), Color::from_rgba8(255, 252, 244, 255));
+                    stroke_rrect(pm, sc(bx), sc(by), sc(btn_w), sc(35.0), sc(9.0), sc(1.7), Color::from_rgba8(232, 158, 32, 255));
+                } else if hovered {
+                    fill_rrect(pm, sc(bx), sc(by), sc(btn_w), sc(35.0), sc(9.0), Color::from_rgba8(248, 250, 254, 255));
+                }
+                let ecx = sc(bx + btn_w * 0.5);
+                let ecy = sc(by + 11.5);
+                draw_eye_glyph(pm, ecx, ecy, sh, state.appearance.eye_style.fill, selected);
+                draw_text(
+                    pm,
+                    eye_shape_label(sh, state.lang),
+                    si(bx),
+                    si(by + 18.0),
+                    si(btn_w),
+                    si(16.0),
+                    si(11.5),
                     selected,
                     Align::Center,
-                    if selected { (172, 106, 12, 255) } else { (68, 76, 92, 255) },
+                    if selected { (172, 106, 12, 255) } else { (78, 86, 102, 255) },
                     ui_font,
                 );
             }
 
-            // Section B: 4 Color Slot Selector Pills + Live Current Color Preview Dot
-            let sw = (CARD_W - 50.0) / 4.0;
+            // Group 2 (Right): Eye Fill — Hollow | Filled
+            let fl_gx = CARD_X + 16.0 + grp_w + 8.0;
+            fill_rrect(pm, sc(fl_gx), sc(ey), sc(grp_w), sc(40.0), sc(11.0), Color::from_rgba8(239, 242, 248, 255));
+            for (idx, &fl) in ALL_EYE_FILLS.iter().enumerate() {
+                let bx = fl_gx + 3.0 + idx as f32 * (btn_w + 2.0);
+                let by = ey + 2.5;
+                let selected = state.appearance.eye_style.fill == fl;
+                let hovered = state.hover == PanelTarget::EyeFillBtn(fl);
+                if selected {
+                    fill_rrect(pm, sc(bx), sc(by), sc(btn_w), sc(35.0), sc(9.0), Color::from_rgba8(255, 252, 244, 255));
+                    stroke_rrect(pm, sc(bx), sc(by), sc(btn_w), sc(35.0), sc(9.0), sc(1.7), Color::from_rgba8(232, 158, 32, 255));
+                } else if hovered {
+                    fill_rrect(pm, sc(bx), sc(by), sc(btn_w), sc(35.0), sc(9.0), Color::from_rgba8(248, 250, 254, 255));
+                }
+                let ecx = sc(bx + btn_w * 0.5);
+                let ecy = sc(by + 11.5);
+                draw_eye_glyph(pm, ecx, ecy, state.appearance.eye_style.shape, fl, selected);
+                draw_text(
+                    pm,
+                    eye_fill_label(fl, state.lang),
+                    si(bx),
+                    si(by + 18.0),
+                    si(btn_w),
+                    si(16.0),
+                    si(11.5),
+                    selected,
+                    Align::Center,
+                    if selected { (172, 106, 12, 255) } else { (78, 86, 102, 255) },
+                    ui_font,
+                );
+            }
+
+            // Section B: 5 Color Slot Selector Pills (Fur / Stripe / Bib / L Eye / R Eye)
+            let sw = (CARD_W - 52.0) / 5.0;
             for (idx, &slot) in ALL_COLOR_SLOTS.iter().enumerate() {
-                let sx = CARD_X + 16.0 + idx as f32 * (sw + 6.0);
-                let sy = CARD_Y + 194.0;
+                let sx = CARD_X + 16.0 + idx as f32 * (sw + 5.0);
+                let sy = CARD_Y + 212.0;
                 let active = state.active_slot == slot;
                 let hovered = state.hover == PanelTarget::ColorSlotBtn(slot);
                 let bg = if active {
@@ -1346,7 +2407,7 @@ pub fn render_panel(pm: &mut Pixmap, state: &PanelState, dpi_scale: f32) {
                 } else {
                     Color::from_rgba8(241, 243, 248, 255)
                 };
-                fill_rrect(pm, sc(sx), sc(sy), sc(sw), sc(30.0), sc(10.0), bg);
+                fill_rrect(pm, sc(sx), sc(sy), sc(sw), sc(26.0), sc(8.5), bg);
                 let slot_rgb = state
                     .appearance
                     .colors
@@ -1354,28 +2415,28 @@ pub fn render_panel(pm: &mut Pixmap, state: &PanelState, dpi_scale: f32) {
                     .unwrap_or_else(|| default_slot_rgb(state.coat, slot));
                 fill_circle(
                     pm,
-                    sc(sx + 13.0),
-                    sc(sy + 15.0),
-                    sc(5.4),
+                    sc(sx + 10.0),
+                    sc(sy + 13.0),
+                    sc(4.0),
                     Color::from_rgba8(slot_rgb[0], slot_rgb[1], slot_rgb[2], 255),
                     None,
                 );
                 stroke_circle(
                     pm,
-                    sc(sx + 13.0),
-                    sc(sy + 15.0),
-                    sc(5.4),
-                    sc(1.0),
+                    sc(sx + 10.0),
+                    sc(sy + 13.0),
+                    sc(4.0),
+                    sc(0.95),
                     if active { Color::WHITE } else { Color::from_rgba8(180, 186, 198, 255) },
                 );
                 draw_text(
                     pm,
                     color_slot_label(slot, state.lang),
-                    si(sx + 20.0),
+                    si(sx + 15.0),
                     si(sy),
-                    si(sw - 22.0),
-                    si(30.0),
-                    si(12.5),
+                    si(sw - 17.0),
+                    si(26.0),
+                    si(11.0),
                     active,
                     Align::Center,
                     if active { (255, 255, 255, 255) } else { (56, 62, 76, 255) },
@@ -1393,12 +2454,12 @@ pub fn render_panel(pm: &mut Pixmap, state: &PanelState, dpi_scale: f32) {
                     + (rgb[2] as i32 - active_rgb[2] as i32).abs()
                     < 18;
                 if close_match {
-                    stroke_circle(pm, sc(cx), sc(cy), sc(15.0), sc(2.2), Color::from_rgba8(232, 158, 32, 255));
+                    stroke_circle(pm, sc(cx), sc(cy), sc(11.8), sc(2.0), Color::from_rgba8(232, 158, 32, 255));
                 } else if hovered {
-                    fill_circle(pm, sc(cx), sc(cy), sc(15.2), Color::from_rgba8(140, 150, 170, 40), None);
+                    fill_circle(pm, sc(cx), sc(cy), sc(12.0), Color::from_rgba8(140, 150, 170, 40), None);
                 }
-                fill_circle(pm, sc(cx), sc(cy), sc(12.2), Color::from_rgba8(rgb[0], rgb[1], rgb[2], 255), None);
-                stroke_circle(pm, sc(cx), sc(cy), sc(12.2), sc(1.1), Color::from_rgba8(196, 202, 214, 255));
+                fill_circle(pm, sc(cx), sc(cy), sc(9.6), Color::from_rgba8(rgb[0], rgb[1], rgb[2], 255), None);
+                stroke_circle(pm, sc(cx), sc(cy), sc(9.6), sc(1.0), Color::from_rgba8(196, 202, 214, 255));
             }
 
             // Section D: Smooth Live HSV Sliders (H rainbow / S sat / V bright)
@@ -1409,23 +2470,23 @@ pub fn render_panel(pm: &mut Pixmap, state: &PanelState, dpi_scale: f32) {
                 ("V", HSV_V_Y, v_val, PanelTarget::ValSlider, DragMode::Val),
             ];
             for (lbl, sy, t_norm, target, dmode) in slider_specs {
-                draw_text(pm, lbl, si(CARD_X + 16.0), si(sy - 10.0), si(22.0), si(20.0), si(13.0), true, Align::Center, ink_sub, FontFamily::SegoeUi);
+                draw_text(pm, lbl, si(CARD_X + 16.0), si(sy - 9.0), si(22.0), si(18.0), si(12.0), true, Align::Center, ink_sub, FontFamily::SegoeUi);
                 match dmode {
-                    DragMode::Hue => draw_gradient_bar(pm, sc(HSV_X0), sc(HSV_X1), sc(sy), sc(7.5), |t| hsv_to_rgb(t * 360.0, 0.90, 0.96)),
-                    DragMode::Sat => draw_gradient_bar(pm, sc(HSV_X0), sc(HSV_X1), sc(sy), sc(7.5), |t| hsv_to_rgb(h, t, v_val.max(0.25))),
-                    _ => draw_gradient_bar(pm, sc(HSV_X0), sc(HSV_X1), sc(sy), sc(7.5), |t| hsv_to_rgb(h, s_val, t)),
+                    DragMode::Hue => draw_gradient_bar(pm, sc(HSV_X0), sc(HSV_X1), sc(sy), sc(6.5), |t| hsv_to_rgb(t * 360.0, 0.90, 0.96)),
+                    DragMode::Sat => draw_gradient_bar(pm, sc(HSV_X0), sc(HSV_X1), sc(sy), sc(6.5), |t| hsv_to_rgb(h, t, v_val.max(0.25))),
+                    _ => draw_gradient_bar(pm, sc(HSV_X0), sc(HSV_X1), sc(sy), sc(6.5), |t| hsv_to_rgb(h, s_val, t)),
                 }
                 let kx = HSV_X0 + t_norm.clamp(0.0, 1.0) * (HSV_X1 - HSV_X0);
-                let kr = if state.drag == dmode || state.hover == target { 9.2 } else { 8.4 };
-                fill_circle(pm, sc(kx), sc(sy + 1.2), sc(kr + 1.0), Color::from_rgba8(0, 0, 0, 38), None);
+                let kr = if state.drag == dmode || state.hover == target { 7.8 } else { 7.2 };
+                fill_circle(pm, sc(kx), sc(sy + 1.0), sc(kr + 0.9), Color::from_rgba8(0, 0, 0, 38), None);
                 fill_circle(pm, sc(kx), sc(sy), sc(kr), Color::from_rgba8(active_rgb[0], active_rgb[1], active_rgb[2], 255), None);
-                stroke_circle(pm, sc(kx), sc(sy), sc(kr), sc(2.2), Color::WHITE);
-                stroke_circle(pm, sc(kx), sc(sy), sc(kr + 0.9), sc(0.9), Color::from_rgba8(150, 158, 174, 255));
+                stroke_circle(pm, sc(kx), sc(sy), sc(kr), sc(1.9), Color::WHITE);
+                stroke_circle(pm, sc(kx), sc(sy), sc(kr + 0.8), sc(0.85), Color::from_rgba8(150, 158, 174, 255));
             }
 
             // Section E: Preset Action Buttons (Save / Apply / Reset)
             let pw = (CARD_W - 48.0) / 3.0;
-            let py = CARD_Y + 442.0;
+            let py = CARD_Y + 366.0;
             let has_preset = state.appearance.saved_preset.is_some();
 
             let save_bg = if state.hover == PanelTarget::SavePresetBtn {
@@ -1433,7 +2494,7 @@ pub fn render_panel(pm: &mut Pixmap, state: &PanelState, dpi_scale: f32) {
             } else {
                 Color::from_rgba8(236, 162, 36, 255)
             };
-            fill_rrect(pm, sc(CARD_X + 16.0), sc(py), sc(pw), sc(36.0), sc(10.0), save_bg);
+            fill_rrect(pm, sc(CARD_X + 16.0), sc(py), sc(pw), sc(30.0), sc(9.0), save_bg);
             draw_text(
                 pm,
                 match state.lang {
@@ -1444,8 +2505,8 @@ pub fn render_panel(pm: &mut Pixmap, state: &PanelState, dpi_scale: f32) {
                 si(CARD_X + 16.0),
                 si(py),
                 si(pw),
-                si(36.0),
-                si(13.5),
+                si(30.0),
+                si(12.5),
                 true,
                 Align::Center,
                 (255, 255, 255, 255),
@@ -1460,7 +2521,7 @@ pub fn render_panel(pm: &mut Pixmap, state: &PanelState, dpi_scale: f32) {
             } else {
                 Color::from_rgba8(236, 242, 252, 255)
             };
-            fill_rrect(pm, sc(apply_x), sc(py), sc(pw), sc(36.0), sc(10.0), apply_bg);
+            fill_rrect(pm, sc(apply_x), sc(py), sc(pw), sc(30.0), sc(9.0), apply_bg);
             draw_text(
                 pm,
                 match state.lang {
@@ -1471,8 +2532,8 @@ pub fn render_panel(pm: &mut Pixmap, state: &PanelState, dpi_scale: f32) {
                 si(apply_x),
                 si(py),
                 si(pw),
-                si(36.0),
-                si(13.5),
+                si(30.0),
+                si(12.5),
                 true,
                 Align::Center,
                 if has_preset { (42, 92, 178, 255) } else { (168, 174, 188, 255) },
@@ -1485,7 +2546,7 @@ pub fn render_panel(pm: &mut Pixmap, state: &PanelState, dpi_scale: f32) {
             } else {
                 Color::from_rgba8(242, 244, 248, 255)
             };
-            fill_rrect(pm, sc(reset_x), sc(py), sc(pw), sc(36.0), sc(10.0), reset_bg);
+            fill_rrect(pm, sc(reset_x), sc(py), sc(pw), sc(30.0), sc(9.0), reset_bg);
             draw_text(
                 pm,
                 match state.lang {
@@ -1496,38 +2557,18 @@ pub fn render_panel(pm: &mut Pixmap, state: &PanelState, dpi_scale: f32) {
                 si(reset_x),
                 si(py),
                 si(pw),
-                si(36.0),
-                si(13.5),
+                si(30.0),
+                si(12.5),
                 true,
                 Align::Center,
                 (72, 78, 92, 255),
                 ui_font,
             );
-
-            if state.species != SpeciesKind::Cat {
-                let hint = match state.lang {
-                    Lang::ZhTw => "＊ 調整樣式與顏色時會自動切回貓咪預覽",
-                    Lang::En => "* Custom appearance previews on Cat",
-                    Lang::Ja => "※ カスタム設定時は自動でねこに切り替わります",
-                };
-                draw_text(
-                    pm,
-                    hint,
-                    si(CARD_X + 16.0),
-                    si(CARD_Y + 490.0),
-                    si(CARD_W - 32.0),
-                    si(22.0),
-                    si(11.5),
-                    false,
-                    Align::Center,
-                    ink_sub,
-                    ui_font,
-                );
-            }
         }
     }
 
     // 6. Shared Footer: Pause / Resume & Exit Buttons
+    let footer_y = footer_y_for(state.tab);
     let btn_w = (CARD_W - 44.0) * 0.5;
     let btn_h = 44.0;
 
@@ -1542,12 +2583,12 @@ pub fn render_panel(pm: &mut Pixmap, state: &PanelState, dpi_scale: f32) {
     } else {
         Color::from_rgba8(241, 243, 248, 255)
     };
-    fill_rrect(pm, sc(CARD_X + 16.0), sc(FOOTER_Y), sc(btn_w), sc(btn_h), sc(12.0), pause_bg);
+    fill_rrect(pm, sc(CARD_X + 16.0), sc(footer_y), sc(btn_w), sc(btn_h), sc(12.0), pause_bg);
     let pause_txt = match (state.paused, state.lang) {
-        (false, Lang::ZhTw) => "暫停貓咪",
+        (false, Lang::ZhTw) => "暫停夥伴",
         (true, Lang::ZhTw) => "繼續顯示",
-        (false, Lang::En) => "Pause Cat",
-        (true, Lang::En) => "Resume Cat",
+        (false, Lang::En) => "Pause",
+        (true, Lang::En) => "Resume",
         (false, Lang::Ja) => "一時停止",
         (true, Lang::Ja) => "再開する",
     };
@@ -1556,7 +2597,7 @@ pub fn render_panel(pm: &mut Pixmap, state: &PanelState, dpi_scale: f32) {
         pm,
         pause_txt,
         si(CARD_X + 16.0),
-        si(FOOTER_Y),
+        si(footer_y),
         si(btn_w),
         si(btn_h),
         si(15.0),
@@ -1572,7 +2613,7 @@ pub fn render_panel(pm: &mut Pixmap, state: &PanelState, dpi_scale: f32) {
     } else {
         Color::from_rgba8(252, 234, 234, 255)
     };
-    fill_rrect(pm, sc(exit_x), sc(FOOTER_Y), sc(btn_w), sc(btn_h), sc(12.0), exit_bg);
+    fill_rrect(pm, sc(exit_x), sc(footer_y), sc(btn_w), sc(btn_h), sc(12.0), exit_bg);
     let exit_txt = match state.lang {
         Lang::ZhTw => "結束程式",
         Lang::En => "Exit",
@@ -1582,7 +2623,7 @@ pub fn render_panel(pm: &mut Pixmap, state: &PanelState, dpi_scale: f32) {
         pm,
         exit_txt,
         si(exit_x),
-        si(FOOTER_Y),
+        si(footer_y),
         si(btn_w),
         si(btn_h),
         si(15.0),
@@ -1591,4 +2632,280 @@ pub fn render_panel(pm: &mut Pixmap, state: &PanelState, dpi_scale: f32) {
         (194, 52, 52, 255),
         ui_font,
     );
+
+    // 7. Overflowing Pie-Wedge Radial Style Wheel (separated cleanly into sections by lines — NO circle buttons!)
+    if let Some(wheel_sp) = state.radial_species {
+        use std::f32::consts::PI;
+        let count = species_style_count(wheel_sp);
+        if count > 1 {
+            let (wx, wy, outer_r, orbit_r, hub_r) = radial_wheel_geom(wheel_sp);
+            let sector = (2.0 * PI) / count as f32;
+            let start_ang = -PI * 0.5;
+
+            // Multi-layer soft floating elevation shadow (casts cleanly outside the card!)
+            for i in 0..8 {
+                let t = i as f32 / 7.0;
+                let a = ((1.0 - t) * 20.0 + 3.0) as u8;
+                fill_circle(
+                    pm,
+                    sc(wx),
+                    sc(wy + 3.0),
+                    sc(outer_r + 1.5 + t * 10.5),
+                    Color::from_rgba8(14, 18, 30, a),
+                    None,
+                );
+            }
+
+            // Solid frosted white wheel base
+            fill_circle(pm, sc(wx), sc(wy), sc(outer_r), Color::from_rgba8(252, 253, 255, 252), None);
+
+            // Highlight selected & hovered pie-wedge sections cleanly!
+            let mut hub_label = match wheel_sp {
+                SpeciesKind::Cat => coat_label(state.coat, state.lang),
+                SpeciesKind::Shark => shark_variant_label(state.shark_variant, state.lang),
+                SpeciesKind::Sparrow => sparrow_variant_label(state.sparrow_variant, state.lang),
+                SpeciesKind::RedPanda => species_label(wheel_sp, state.lang),
+            };
+
+            for k in 0..count {
+                let mid_ang = start_ang + k as f32 * sector;
+                let a0 = mid_ang - sector * 0.5;
+                let a1 = mid_ang + sector * 0.5;
+                let (is_sel, is_hov, lbl) = match wheel_sp {
+                    SpeciesKind::Cat => {
+                        let c = ALL_COATS[k];
+                        (state.coat == c, state.hover == PanelTarget::Coat(c), coat_label(c, state.lang))
+                    }
+                    SpeciesKind::Shark => {
+                        let sv = ALL_SHARK_VARIANTS[k];
+                        (
+                            state.shark_variant == sv,
+                            state.hover == PanelTarget::SharkVariantBtn(sv),
+                            shark_variant_label(sv, state.lang),
+                        )
+                    }
+                    SpeciesKind::Sparrow => {
+                        let bv = ALL_SPARROW_VARIANTS[k];
+                        (
+                            state.sparrow_variant == bv,
+                            state.hover == PanelTarget::SparrowVariantBtn(bv),
+                            sparrow_variant_label(bv, state.lang),
+                        )
+                    }
+                    SpeciesKind::RedPanda => (false, false, ""),
+                };
+                if is_hov {
+                    hub_label = lbl;
+                }
+                if is_hov {
+                    fill_annular_sector(
+                        pm,
+                        sc(wx),
+                        sc(wy),
+                        sc(hub_r),
+                        sc(outer_r - 0.5),
+                        a0,
+                        a1,
+                        Color::from_rgba8(254, 236, 198, 255),
+                    );
+                    stroke_arc(
+                        pm,
+                        sc(wx),
+                        sc(wy),
+                        sc(outer_r - 1.4),
+                        a0 + 0.04,
+                        a1 - 0.04,
+                        sc(2.8),
+                        Color::from_rgba8(232, 158, 32, 255),
+                    );
+                } else if is_sel {
+                    fill_annular_sector(
+                        pm,
+                        sc(wx),
+                        sc(wy),
+                        sc(hub_r),
+                        sc(outer_r - 0.5),
+                        a0,
+                        a1,
+                        Color::from_rgba8(254, 246, 228, 255),
+                    );
+                    stroke_arc(
+                        pm,
+                        sc(wx),
+                        sc(wy),
+                        sc(outer_r - 1.4),
+                        a0 + 0.05,
+                        a1 - 0.05,
+                        sc(2.2),
+                        Color::from_rgba8(236, 174, 58, 235),
+                    );
+                }
+            }
+
+            // Outer wheel border + crisp radial divider lines separating every section!
+            stroke_circle(pm, sc(wx), sc(wy), sc(outer_r), sc(1.4), Color::from_rgba8(210, 218, 232, 255));
+            for k in 0..count {
+                let sep_ang = start_ang + (k as f32 + 0.5) * sector;
+                stroke_line(
+                    pm,
+                    sc(wx + sep_ang.cos() * hub_r),
+                    sc(wy + sep_ang.sin() * hub_r),
+                    sc(wx + sep_ang.cos() * outer_r),
+                    sc(wy + sep_ang.sin() * outer_r),
+                    sc(1.15),
+                    Color::from_rgba8(218, 224, 236, 255),
+                    None,
+                );
+            }
+
+            // Draw bare floating vector avatars centered cleanly in each pie wedge (subtle pop on hover!)
+            for k in 0..count {
+                let mid_ang = start_ang + k as f32 * sector;
+                let ix = wx + mid_ang.cos() * orbit_r;
+                let iy = wy + mid_ang.sin() * orbit_r;
+                match wheel_sp {
+                    SpeciesKind::Cat => {
+                        let c = ALL_COATS[k];
+                        let pop = if state.hover == PanelTarget::Coat(c) { 1.14 } else { 1.04 };
+                        draw_coat_avatar(pm, sc(ix), sc(iy), c, d * pop);
+                    }
+                    SpeciesKind::Shark => {
+                        let sv = ALL_SHARK_VARIANTS[k];
+                        let pop = if state.hover == PanelTarget::SharkVariantBtn(sv) { 1.14 } else { 1.04 };
+                        draw_shark_variant_avatar(pm, sc(ix), sc(iy), sv, d * pop);
+                    }
+                    SpeciesKind::Sparrow => {
+                        let bv = ALL_SPARROW_VARIANTS[k];
+                        let pop = if state.hover == PanelTarget::SparrowVariantBtn(bv) { 1.16 } else { 1.04 };
+                        draw_sparrow_variant_avatar(pm, sc(ix), sc(iy), bv, d * pop);
+                    }
+                    SpeciesKind::RedPanda => {}
+                }
+            }
+
+            // Center Hub: species mini-icon + hovered/active variant name!
+            let hub_bg = if state.hover == PanelTarget::RadialHub {
+                Color::from_rgba8(254, 240, 208, 255)
+            } else {
+                Color::from_rgba8(255, 251, 242, 255)
+            };
+            fill_circle(pm, sc(wx), sc(wy), sc(hub_r), hub_bg, None);
+            stroke_circle(pm, sc(wx), sc(wy), sc(hub_r), sc(1.6), Color::from_rgba8(232, 158, 32, 255));
+            draw_species_mini_icon(pm, sc(wx), sc(wy - 8.5), wheel_sp, d * 0.90);
+            let hub_font_px = if hub_label.chars().count() >= 6 {
+                8.4
+            } else if hub_label.chars().count() >= 5 {
+                9.0
+            } else {
+                10.0
+            };
+            draw_text(
+                pm,
+                hub_label,
+                si(wx - hub_r + 3.0),
+                si(wy + 2.5),
+                si((hub_r - 3.0) * 2.0),
+                si(18.0),
+                si(hub_font_px),
+                true,
+                Align::Center,
+                (162, 98, 12, 255),
+                ui_font,
+            );
+        }
+    }
+
+    // 8. Floating Language Dropdown Popover (drawn LAST so it sits cleanly above all panel elements)
+    if state.lang_menu_open {
+        let menu_h = ALL_LANGS.len() as f32 * LANG_OPT_H + 8.0;
+        for i in 0..5 {
+            let t = i as f32 / 4.0;
+            let pad = 1.0 + t * 5.5;
+            let a = ((1.0 - t) * 20.0 + 3.0) as u8;
+            fill_rrect(
+                pm,
+                sc(LANG_MENU_X - pad * 0.4),
+                sc(LANG_MENU_Y + 2.0 - pad * 0.2),
+                sc(LANG_MENU_W + pad * 0.8),
+                sc(menu_h + pad * 0.8),
+                sc(12.0 + pad * 0.3),
+                Color::from_rgba8(16, 20, 32, a),
+            );
+        }
+        fill_rrect(
+            pm,
+            sc(LANG_MENU_X),
+            sc(LANG_MENU_Y),
+            sc(LANG_MENU_W),
+            sc(menu_h),
+            sc(12.0),
+            Color::from_rgba8(255, 255, 255, 255),
+        );
+        stroke_rrect(
+            pm,
+            sc(LANG_MENU_X),
+            sc(LANG_MENU_Y),
+            sc(LANG_MENU_W),
+            sc(menu_h),
+            sc(12.0),
+            sc(1.1),
+            Color::from_rgba8(210, 216, 228, 255),
+        );
+
+        for (idx, &lang) in ALL_LANGS.iter().enumerate() {
+            let oy = LANG_MENU_Y + 4.0 + idx as f32 * LANG_OPT_H;
+            let active = state.lang == lang;
+            let hovered = state.hover == PanelTarget::LangOption(lang);
+            if active {
+                fill_rrect(
+                    pm,
+                    sc(LANG_MENU_X + 4.0),
+                    sc(oy + 1.0),
+                    sc(LANG_MENU_W - 8.0),
+                    sc(LANG_OPT_H - 2.0),
+                    sc(8.0),
+                    Color::from_rgba8(254, 246, 228, 255),
+                );
+            } else if hovered {
+                fill_rrect(
+                    pm,
+                    sc(LANG_MENU_X + 4.0),
+                    sc(oy + 1.0),
+                    sc(LANG_MENU_W - 8.0),
+                    sc(LANG_OPT_H - 2.0),
+                    sc(8.0),
+                    Color::from_rgba8(242, 245, 250, 255),
+                );
+            }
+            if active {
+                fill_circle(
+                    pm,
+                    sc(LANG_MENU_X + 14.0),
+                    sc(oy + LANG_OPT_H * 0.5),
+                    sc(3.2),
+                    Color::from_rgba8(232, 158, 32, 255),
+                    None,
+                );
+            }
+            let (opt_lbl, opt_font) = match lang {
+                Lang::ZhTw => ("繁體中文", FontFamily::JhengHei),
+                Lang::En => ("English", FontFamily::SegoeUi),
+                Lang::Ja => ("日本語", FontFamily::YuGothic),
+            };
+            draw_text(
+                pm,
+                opt_lbl,
+                si(LANG_MENU_X + 22.0),
+                si(oy),
+                si(LANG_MENU_W - 28.0),
+                si(LANG_OPT_H),
+                si(13.0),
+                active,
+                Align::Left,
+                if active { (172, 106, 12, 255) } else { (44, 50, 64, 255) },
+                opt_font,
+            );
+        }
+    }
 }
+

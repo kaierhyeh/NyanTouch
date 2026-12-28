@@ -1,10 +1,14 @@
 use std::fs;
 use std::path::PathBuf;
 
-use crate::species::appearance::{AppearanceConfig, CustomColors, EyeStyle, SavedCustomPreset};
+use crate::species::appearance::{
+    AppearanceConfig, CustomColors, EyeFill, EyeShape, EyeStyle, SavedCustomPreset,
+};
 use crate::species::cat::{Coat, DragStyle, SCALE_LARGE};
+use crate::species::shark::SharkVariant;
+use crate::species::sparrow::SparrowVariant;
 use crate::species::SpeciesKind;
-use crate::ui::{Lang, SCALE_MAX, SCALE_MIN};
+use crate::ui::{Lang, SCALE_CUSTOM_MAX, SCALE_CUSTOM_MIN};
 
 /// Opt-in local user preferences persisted to `%APPDATA%\NyanTouch\settings.ini` ONLY when enabled.
 #[derive(Clone, Debug)]
@@ -12,6 +16,8 @@ pub(super) struct SavedSettings {
     pub lang: Lang,
     pub species: SpeciesKind,
     pub coat: Coat,
+    pub shark_variant: SharkVariant,
+    pub sparrow_variant: SparrowVariant,
     pub drag_style: DragStyle,
     pub scale: f32,
     pub show_dot: bool,
@@ -20,7 +26,30 @@ pub(super) struct SavedSettings {
 }
 
 pub(super) fn config_path() -> Option<PathBuf> {
-    std::env::var_os("APPDATA").map(|dir| PathBuf::from(dir).join("NyanTouch").join("settings.ini"))
+    #[cfg(windows)]
+    {
+        std::env::var_os("APPDATA")
+            .map(|dir| PathBuf::from(dir).join("NyanTouch").join("settings.ini"))
+    }
+    #[cfg(target_os = "macos")]
+    {
+        std::env::var_os("HOME").map(|dir| {
+            PathBuf::from(dir)
+                .join("Library")
+                .join("Application Support")
+                .join("NyanTouch")
+                .join("settings.ini")
+        })
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        std::env::var_os("HOME").map(|dir| {
+            PathBuf::from(dir)
+                .join(".config")
+                .join("nyantouch")
+                .join("settings.ini")
+        })
+    }
 }
 
 fn fmt_rgb(rgb: [u8; 3]) -> String {
@@ -39,18 +68,20 @@ fn parse_rgb(s: &str) -> Option<[u8; 3]> {
 }
 
 fn eye_style_to_str(e: EyeStyle) -> &'static str {
-    match e {
-        EyeStyle::Oval => "oval",
-        EyeStyle::RoundRing => "round",
-        EyeStyle::SolidDot => "solid",
+    match (e.shape, e.fill) {
+        (EyeShape::Elliptic, EyeFill::Hollow) => "hollow_oval",
+        (EyeShape::Elliptic, EyeFill::Filled) => "filled_oval",
+        (EyeShape::Circle, EyeFill::Hollow) => "hollow_circle",
+        (EyeShape::Circle, EyeFill::Filled) => "filled_circle",
     }
 }
 
 fn parse_eye_style(s: &str) -> Option<EyeStyle> {
     match s.trim() {
-        "oval" => Some(EyeStyle::Oval),
-        "round" => Some(EyeStyle::RoundRing),
-        "solid" => Some(EyeStyle::SolidDot),
+        "hollow_oval" | "oval" => Some(EyeStyle::HOLLOW_OVAL),
+        "filled_oval" => Some(EyeStyle::FILLED_OVAL),
+        "hollow_circle" | "round" => Some(EyeStyle::HOLLOW_CIRCLE),
+        "filled_circle" | "solid" => Some(EyeStyle::FILLED_CIRCLE),
         _ => None,
     }
 }
@@ -112,6 +143,52 @@ fn parse_coat(s: &str) -> Option<Coat> {
     }
 }
 
+fn shark_variant_to_str(v: SharkVariant) -> &'static str {
+    match v {
+        SharkVariant::Classic => "classic",
+        SharkVariant::Hammerhead => "hammerhead",
+        SharkVariant::WhaleShark => "whale_shark",
+        SharkVariant::Orca => "orca",
+    }
+}
+
+fn parse_shark_variant(s: &str) -> Option<SharkVariant> {
+    match s.trim() {
+        "classic" => Some(SharkVariant::Classic),
+        "hammerhead" => Some(SharkVariant::Hammerhead),
+        "whale_shark" => Some(SharkVariant::WhaleShark),
+        "orca" => Some(SharkVariant::Orca),
+        _ => None,
+    }
+}
+
+fn sparrow_variant_to_str(v: SparrowVariant) -> &'static str {
+    match v {
+        SparrowVariant::TreeSparrow => "tree_sparrow",
+        SparrowVariant::LongTailedTit => "long_tailed_tit",
+        SparrowVariant::BlackThroatedTit => "black_throated_tit",
+        SparrowVariant::AzureTit => "azure_tit",
+        SparrowVariant::RedWhiskeredBulbul => "red_whiskered_bulbul",
+        SparrowVariant::BarnSwallow => "barn_swallow",
+        SparrowVariant::GreatTit => "great_tit",
+        SparrowVariant::LongTailedShrike => "long_tailed_shrike",
+    }
+}
+
+fn parse_sparrow_variant(s: &str) -> Option<SparrowVariant> {
+    match s.trim() {
+        "tree_sparrow" => Some(SparrowVariant::TreeSparrow),
+        "long_tailed_tit" => Some(SparrowVariant::LongTailedTit),
+        "black_throated_tit" => Some(SparrowVariant::BlackThroatedTit),
+        "azure_tit" => Some(SparrowVariant::AzureTit),
+        "red_whiskered_bulbul" => Some(SparrowVariant::RedWhiskeredBulbul),
+        "barn_swallow" => Some(SparrowVariant::BarnSwallow),
+        "great_tit" => Some(SparrowVariant::GreatTit),
+        "long_tailed_shrike" => Some(SparrowVariant::LongTailedShrike),
+        _ => None,
+    }
+}
+
 fn lang_to_str(l: Lang) -> &'static str {
     match l {
         Lang::En => "en",
@@ -136,6 +213,8 @@ pub(super) fn load_settings(default_lang: Lang) -> Option<SavedSettings> {
         lang: default_lang,
         species: SpeciesKind::Cat,
         coat: Coat::Black,
+        shark_variant: SharkVariant::Classic,
+        sparrow_variant: SparrowVariant::TreeSparrow,
         drag_style: DragStyle::YarnBall,
         scale: SCALE_LARGE,
         show_dot: true,
@@ -168,6 +247,16 @@ pub(super) fn load_settings(default_lang: Lang) -> Option<SavedSettings> {
                     cfg.coat = c;
                 }
             }
+            "shark_variant" => {
+                if let Some(sv) = parse_shark_variant(v) {
+                    cfg.shark_variant = sv;
+                }
+            }
+            "sparrow_variant" => {
+                if let Some(bv) = parse_sparrow_variant(v) {
+                    cfg.sparrow_variant = bv;
+                }
+            }
             "drag_style" => {
                 if let Some(ds) = parse_drag_style(v) {
                     cfg.drag_style = ds;
@@ -176,7 +265,7 @@ pub(super) fn load_settings(default_lang: Lang) -> Option<SavedSettings> {
             "scale" => {
                 if let Ok(sc) = v.parse::<f32>() {
                     if sc.is_finite() {
-                        cfg.scale = sc.clamp(SCALE_MIN, SCALE_MAX);
+                        cfg.scale = sc.clamp(SCALE_CUSTOM_MIN, SCALE_CUSTOM_MAX);
                     }
                 }
             }
@@ -190,20 +279,32 @@ pub(super) fn load_settings(default_lang: Lang) -> Option<SavedSettings> {
             "color_fur" => cfg.appearance.colors.fur = parse_rgb(v),
             "color_stripe" => cfg.appearance.colors.stripe = parse_rgb(v),
             "color_bib" => cfg.appearance.colors.bib = parse_rgb(v),
-            "color_eye" => cfg.appearance.colors.eye = parse_rgb(v),
+            "color_eye" => {
+                let c = parse_rgb(v);
+                cfg.appearance.colors.eye_l = c;
+                cfg.appearance.colors.eye_r = c;
+            }
+            "color_eye_l" => cfg.appearance.colors.eye_l = parse_rgb(v),
+            "color_eye_r" => cfg.appearance.colors.eye_r = parse_rgb(v),
             "preset_saved" => has_preset = v == "1" || v.eq_ignore_ascii_case("true"),
             "preset_eye_style" => preset_eye = parse_eye_style(v),
             "preset_fur" => preset_colors.fur = parse_rgb(v),
             "preset_stripe" => preset_colors.stripe = parse_rgb(v),
             "preset_bib" => preset_colors.bib = parse_rgb(v),
-            "preset_eye" => preset_colors.eye = parse_rgb(v),
+            "preset_eye" => {
+                let c = parse_rgb(v);
+                preset_colors.eye_l = c;
+                preset_colors.eye_r = c;
+            }
+            "preset_eye_l" => preset_colors.eye_l = parse_rgb(v),
+            "preset_eye_r" => preset_colors.eye_r = parse_rgb(v),
             _ => {}
         }
     }
 
     if has_preset {
         cfg.appearance.saved_preset = Some(SavedCustomPreset {
-            eye_style: preset_eye.unwrap_or(EyeStyle::Oval),
+            eye_style: preset_eye.unwrap_or(EyeStyle::HOLLOW_OVAL),
             colors: preset_colors,
         });
     }
@@ -223,8 +324,10 @@ pub(super) fn save_settings(cfg: &SavedSettings) {
     out.push_str(&format!("lang={}\n", lang_to_str(cfg.lang)));
     out.push_str(&format!("species={}\n", species_to_str(cfg.species)));
     out.push_str(&format!("coat={}\n", coat_to_str(cfg.coat)));
+    out.push_str(&format!("shark_variant={}\n", shark_variant_to_str(cfg.shark_variant)));
+    out.push_str(&format!("sparrow_variant={}\n", sparrow_variant_to_str(cfg.sparrow_variant)));
     out.push_str(&format!("drag_style={}\n", drag_style_to_str(cfg.drag_style)));
-    out.push_str(&format!("scale={:.3}\n", cfg.scale.clamp(SCALE_MIN, SCALE_MAX)));
+    out.push_str(&format!("scale={:.3}\n", cfg.scale.clamp(SCALE_CUSTOM_MIN, SCALE_CUSTOM_MAX)));
     out.push_str(&format!("show_dot={}\n", if cfg.show_dot { 1 } else { 0 }));
     out.push_str(&format!("sound_enabled={}\n", if cfg.sound_enabled { 1 } else { 0 }));
     out.push_str(&format!("eye_style={}\n", eye_style_to_str(cfg.appearance.eye_style)));
@@ -237,8 +340,11 @@ pub(super) fn save_settings(cfg: &SavedSettings) {
     if let Some(c) = cfg.appearance.colors.bib {
         out.push_str(&format!("color_bib={}\n", fmt_rgb(c)));
     }
-    if let Some(c) = cfg.appearance.colors.eye {
-        out.push_str(&format!("color_eye={}\n", fmt_rgb(c)));
+    if let Some(c) = cfg.appearance.colors.eye_l {
+        out.push_str(&format!("color_eye_l={}\n", fmt_rgb(c)));
+    }
+    if let Some(c) = cfg.appearance.colors.eye_r {
+        out.push_str(&format!("color_eye_r={}\n", fmt_rgb(c)));
     }
     if let Some(p) = cfg.appearance.saved_preset {
         out.push_str("preset_saved=1\n");
@@ -252,13 +358,17 @@ pub(super) fn save_settings(cfg: &SavedSettings) {
         if let Some(c) = p.colors.bib {
             out.push_str(&format!("preset_bib={}\n", fmt_rgb(c)));
         }
-        if let Some(c) = p.colors.eye {
-            out.push_str(&format!("preset_eye={}\n", fmt_rgb(c)));
+        if let Some(c) = p.colors.eye_l {
+            out.push_str(&format!("preset_eye_l={}\n", fmt_rgb(c)));
+        }
+        if let Some(c) = p.colors.eye_r {
+            out.push_str(&format!("preset_eye_r={}\n", fmt_rgb(c)));
         }
     }
     let _ = fs::write(path, out);
 }
 
+#[allow(dead_code)]
 pub(super) fn delete_settings() {
     if let Some(path) = config_path() {
         let _ = fs::remove_file(path);

@@ -3,7 +3,7 @@ use std::f32::consts::PI;
 use crate::math::{lerp, smoothstep, Vec2, Vec3};
 
 use super::controller::SparrowController;
-use super::{FootPose, SparrowEyeMode, SparrowPose, SparrowState, WingPose};
+use super::{FootPose, SparrowEyeMode, SparrowPose, SparrowState, SparrowVariant, WingPose};
 
 impl SparrowController {
     /// Evaluates the full 3D sparrow anatomy, wings, dainty feet, beak, and FX for the current frame.
@@ -87,22 +87,23 @@ impl SparrowController {
         let breath = (self.time * breath_rate).sin();
         let breath_amp = lerp(0.018, 0.048, puff);
 
-        // Squash & stretch (volume-preserving, extra squat & chubby puff-ball roundness!)
-        let mut sy = lerp(0.95, hop_sq_y, hop_b) + breath * breath_amp;
+        // Squash & stretch (volume-preserving, extra plump bottom-heavy "球球啾" mochi roundness!)
+        let mut sy = lerp(0.94, hop_sq_y, hop_b) + breath * breath_amp;
         if chirp_env > 0.05 {
             sy += (chirp_hop / 11.5) * 0.07 - 0.03 * chirp_env;
         }
         // In mochi puff-ball sleep, squish softly down & widen outward into a round squishy mochi!
-        sy = lerp(sy, 0.86 + breath * 0.044, puff);
+        sy = lerp(sy, 0.85 + breath * 0.044, puff);
         let sxz = (1.0 / sy.sqrt()).clamp(0.92, 1.20);
-        let sx = lerp(sxz * 1.04, sxz * 1.12, puff);
-        let sz = lerp(sxz * 1.09, sxz * 1.17, puff);
+        let sx = lerp(sxz * 1.05, sxz * 1.13, puff);
+        let sz = lerp(sxz * 1.08, sxz * 1.16, puff);
         let squash = Vec3::new(sx, sy, sz);
 
-        // Perched body center height (plump fluffy belly sits snugly over dainty visible orange feet,
+        // Perched body center height (plump squishy orb sits just above its ultra-tiny
+        // dark 3-toe stick feet so the delicate black toes peek cleanly underneath,
         // then settles flush onto the shadow in mochi puff-ball sleep!)
-        let base_y = lerp(28.4, 21.6, puff);
-        let base_y = lerp(base_y, 24.8, roll_tuck);
+        let base_y = lerp(35.2, 23.0, puff);
+        let base_y = lerp(base_y, 25.4, roll_tuck);
         let body_y = base_y + airborne_y - peck_strike * 5.2;
         let body_center = Vec3::new(0.0, body_y, 0.0);
 
@@ -130,20 +131,21 @@ impl SparrowController {
                 .add(body_center)
         };
 
-        // Ultra-round puff-ball metaball radii (head nestled snugly into puffed chest so every angle is a fat round orb!)
+        // Iconic "球球啾" bottom-heavy squishy mochi droplet/orb metaball proportions:
+        // plump wide lower belly smoothly tapering into a cozy rounded upper head dome!
         let ball_blend = puff.max(roll_tuck * 0.88);
-        let rump_local = Vec3::new(lerp(-3.2, -1.5, ball_blend), lerp(-1.8, -0.7, ball_blend), 0.0);
-        let chest_local = Vec3::new(lerp(1.8, 1.4, ball_blend), lerp(0.2, 0.0, ball_blend), 0.0);
+        let rump_local = Vec3::new(lerp(-4.0, -2.0, ball_blend), lerp(-5.0, -2.6, ball_blend), 0.0);
+        let chest_local = Vec3::new(lerp(3.8, 2.0, ball_blend), lerp(-4.8, -2.4, ball_blend), 0.0);
         let head_local = Vec3::new(
-            lerp(4.8, 2.0, ball_blend) + peck_strike * 2.4,
-            lerp(9.6, 4.8, ball_blend) - peck_strike * 2.0,
+            lerp(1.6, 0.8, ball_blend) + peck_strike * 2.4,
+            lerp(10.8, 5.2, ball_blend) - peck_strike * 2.0,
             0.0,
         );
 
-        let rump_r = lerp(24.0, 27.6, puff) + roll_tuck * 2.0;
+        let rump_r = lerp(24.6, 28.0, puff) + roll_tuck * 2.0;
         let chest_r = lerp(25.2, 29.0, puff) + roll_tuck * 2.0;
-        let head_rx = lerp(19.4, 21.4, puff) * (1.0 + roll_tuck * 0.05);
-        let head_ry = lerp(17.8, 19.6, puff) * (1.0 + roll_tuck * 0.05);
+        let head_rx = lerp(21.2, 22.6, puff) * (1.0 + roll_tuck * 0.04);
+        let head_ry = lerp(19.0, 20.2, puff) * (1.0 + roll_tuck * 0.04);
 
         let rump_pos = body_to_world(rump_local);
         let chest_pos = body_to_world(chest_local);
@@ -164,48 +166,101 @@ impl SparrowController {
                 .rotate_y(self.yaw)
         };
 
-        // Golden-ochre short triangular beak attached to front of head sphere
+        // Tiny cute dark downward-pointing triangular beak nestled high-center on the plump orb
         let beak_open = if chirp_env > 0.05 {
             let chatter = 0.65 + 0.35 * (self.time * 24.0).sin().abs();
             (chirp_env * chatter).clamp(0.0, 1.0)
         } else {
             0.0
         };
-        let beak_dir = head_dir_to_world(Vec3::new(1.0, -0.08, 0.0)).normalized();
+        let beak_attach = head_dir_to_world(Vec3::new(1.0, 0.02, 0.0)).normalized();
+        let beak_dir = head_dir_to_world(Vec3::new(1.0, -0.40, 0.0)).normalized();
         let beak_up = head_dir_to_world(Vec3::new(0.0, 1.0, 0.0)).normalized();
         let beak_base = head_pos.add(Vec3::new(
-            beak_dir.x * head_rx * 0.94,
-            beak_dir.y * head_ry * 0.94,
-            beak_dir.z * head_rx * 0.94,
+            beak_attach.x * head_rx * 0.94,
+            beak_attach.y * head_ry * 0.94,
+            beak_attach.z * head_rx * 0.94,
         ));
-        let beak_len = lerp(8.4, 7.0, puff);
-        let jaw_spread = beak_open * 3.2;
+        let beak_len = match self.variant {
+            SparrowVariant::LongTailedTit => lerp(4.2, 3.5, puff),
+            _ => lerp(7.2, 5.8, puff),
+        };
+        let jaw_spread = beak_open * 2.9;
         let beak_upper_tip = beak_base
             .add(beak_dir.scale(beak_len))
-            .add(beak_up.scale(0.6 + jaw_spread * 0.65));
+            .add(beak_up.scale(0.30 + jaw_spread * 0.60));
         let beak_lower_tip = beak_base
-            .add(beak_dir.scale(beak_len * 0.88))
-            .add(beak_up.scale(-0.7 - jaw_spread * 0.85));
+            .add(beak_dir.scale(beak_len * 0.82))
+            .add(beak_up.scale(-0.75 - jaw_spread * 0.85));
 
-        // Perky upturned short tail feathers
+        // Perky upturned short tail feathers (variant-specific silhouette!)
         let tail_bob = (self.time * 5.0).sin() * 0.9 * (1.0 - puff)
             + chirp_env * 3.8
             + hop_b * 2.5
             + peck_strike * 5.2;
-        let tail_tuck = puff * 0.56 + roll_tuck * 0.88;
-        let tail_base = body_to_world(Vec3::new(-20.0, -1.0, 0.0));
-        let tail_mid = body_to_world(Vec3::new(
-            lerp(-29.0, -23.0, tail_tuck),
-            lerp(5.2 + tail_bob * 0.45, 0.6, tail_tuck),
-            0.0,
-        ));
-        let tip_x = lerp(-37.8, -25.5, tail_tuck);
-        let tip_y = lerp(12.6 + tail_bob, 2.8, tail_tuck);
-        let fan_z = lerp(4.8, 2.2, tail_tuck);
+        let tail_tuck = puff * 0.48 + roll_tuck * 0.88;
+        let (tb_l, tm_l, tip_l_outer, tip_l_mid) = match self.variant {
+            SparrowVariant::BarnSwallow => {
+                // Deeply forked sleek swallow tail!
+                let base = Vec3::new(-19.5, 4.0, 0.0);
+                let mid = Vec3::new(
+                    lerp(-29.5, -23.5, tail_tuck),
+                    lerp(11.6 + tail_bob * 0.45, 3.2, tail_tuck),
+                    0.0,
+                );
+                let tx = lerp(-42.5, -26.8, tail_tuck);
+                let ty = lerp(21.4 + tail_bob, 5.6, tail_tuck);
+                let fz = lerp(7.8, 2.8, tail_tuck);
+                (
+                    base,
+                    mid,
+                    (Vec3::new(tx, ty, -fz), Vec3::new(tx, ty, fz)),
+                    Vec3::new(lerp(-32.8, -24.8, tail_tuck), lerp(14.0 + tail_bob * 0.5, 4.0, tail_tuck), 0.0),
+                )
+            }
+            SparrowVariant::LongTailedShrike => {
+                // Taller, sleeker upright-angled perky black shrike tail!
+                let base = Vec3::new(-19.0, 5.2, 0.0);
+                let mid = Vec3::new(
+                    lerp(-27.2, -22.2, tail_tuck),
+                    lerp(16.8 + tail_bob * 0.55, 6.0, tail_tuck),
+                    0.0,
+                );
+                let tx = lerp(-35.2, -24.6, tail_tuck);
+                let ty = lerp(29.8 + tail_bob, 10.2, tail_tuck);
+                let fz = lerp(3.4, 1.8, tail_tuck);
+                (
+                    base,
+                    mid,
+                    (Vec3::new(tx + 0.6, ty - 0.8, -fz), Vec3::new(tx + 0.6, ty - 0.8, fz)),
+                    Vec3::new(tx, ty + 0.4, 0.0),
+                )
+            }
+            _ => {
+                // Iconic short perky upturned V-notched twin-feather "球球啾" tail!
+                let base = Vec3::new(-19.5, 3.6, 0.0);
+                let mid = Vec3::new(
+                    lerp(-28.8, -23.0, tail_tuck),
+                    lerp(11.4 + tail_bob * 0.45, 3.2, tail_tuck),
+                    0.0,
+                );
+                let tx = lerp(-38.0, -25.8, tail_tuck);
+                let ty = lerp(19.6 + tail_bob, 5.6, tail_tuck);
+                let fz = lerp(4.8, 2.1, tail_tuck);
+                (
+                    base,
+                    mid,
+                    (Vec3::new(tx, ty, -fz), Vec3::new(tx, ty, fz)),
+                    Vec3::new(lerp(-32.6, -24.2, tail_tuck), lerp(14.8 + tail_bob * 0.5, 4.2, tail_tuck), 0.0),
+                )
+            }
+        };
+        let tail_base = body_to_world(tb_l);
+        let tail_mid = body_to_world(tm_l);
         let tail_tips = [
-            body_to_world(Vec3::new(tip_x + 1.2, tip_y - 1.0, -fan_z)),
-            body_to_world(Vec3::new(tip_x, tip_y + 0.8, 0.0)),
-            body_to_world(Vec3::new(tip_x + 1.2, tip_y - 1.0, fan_z)),
+            body_to_world(tip_l_outer.0),
+            body_to_world(tip_l_mid),
+            body_to_world(tip_l_outer.1),
         ];
 
         // Short wings (folded nicely on sides when perched/sleeping; spread wide & beating rapidly in FlapGlide!)
@@ -225,9 +280,10 @@ impl SparrowController {
         };
 
         let build_wing = |side: f32| -> WingPose {
-            let fold_shoulder = Vec3::new(1.5, 2.2, side * lerp(21.2, 24.4, puff));
-            let fold_elbow = Vec3::new(-6.8, -0.5, side * lerp(23.5, 25.8, puff));
-            let fold_tip = Vec3::new(-17.8, -3.5, side * lerp(18.0, 19.6, puff));
+            // Sleek compact tucked wing sloping diagonally down-back along the upper-rear flank!
+            let fold_shoulder = Vec3::new(-5.5, 9.2, side * lerp(18.2, 20.8, puff));
+            let fold_elbow = Vec3::new(-14.2, 4.8, side * lerp(20.6, 22.8, puff));
+            let fold_tip = Vec3::new(-23.2, -1.6, side * lerp(15.2, 17.2, puff));
 
             // Outstretched wing geometry rotated by flap_angle around the shoulder forward axis
             let (sf, cf) = flap_angle.sin_cos();
@@ -284,26 +340,26 @@ impl SparrowController {
         let air_tuck = (hop_tuck * hop_b).max(flap_b).clamp(0.0, 1.0);
 
         let build_foot = |side: f32| -> FootPose {
-            let hip_world = body_to_world(Vec3::new(0.5, -17.5, side * 6.8));
+            let hip_world = body_to_world(Vec3::new(-0.5, -24.0, side * 5.8));
 
-            // Grounded foot target (world plane y = 0, centered under plump belly)
-            let ground_foot = Vec3::new(2.0, 0.0, side * 7.2).rotate_y(self.yaw);
-            let ground_ankle = Vec3::new(-1.8, 6.2, side * 7.0).rotate_y(self.yaw);
+            // Grounded foot target (ultra-short delicate black stick feet clearly peeking right beneath the plump orb!)
+            let ground_foot = Vec3::new(1.5, 0.0, side * 6.8).rotate_y(self.yaw);
+            let ground_ankle = Vec3::new(-0.2, 6.2, side * 6.4).rotate_y(self.yaw);
 
-            // Air-tucked foot target (both tiny orange feet neatly tucked & peeking just below the round belly!)
+            // Air-tucked foot target (both tiny black feet neatly tucked beneath the round belly!)
             let tucked_foot = body_to_world(Vec3::new(
-                lerp(0.5, -5.5, flap_b),
-                lerp(-27.2, -24.5, flap_b),
-                side * 5.6,
+                lerp(0.0, -4.8, flap_b),
+                lerp(-30.5, -27.8, flap_b),
+                side * 5.2,
             ));
             let tucked_ankle = body_to_world(Vec3::new(
-                lerp(-2.5, -6.5, flap_b),
-                -20.5,
-                side * 5.8,
+                lerp(-1.5, -5.6, flap_b),
+                -25.2,
+                side * 5.4,
             ));
 
             // Sleep-retracted position inside the belly
-            let hidden_pos = body_to_world(Vec3::new(0.0, -10.0, side * 4.5));
+            let hidden_pos = body_to_world(Vec3::new(0.0, -12.0, side * 4.2));
 
             let mut foot = ground_foot.lerp(tucked_foot, air_tuck);
             let mut ankle = ground_ankle.lerp(tucked_ankle, air_tuck);
@@ -318,14 +374,14 @@ impl SparrowController {
             foot = foot.lerp(hidden_pos, hide_feet);
             ankle = ankle.lerp(hidden_pos, hide_feet);
 
-            // Tiny forked toes (3 forward-fanned + 1 rear hallux)
+            // Ultra-tiny cute 3-toe stick feet + tiny rear hallux
             let toe_scale = (1.0 - air_tuck * 0.35) * feet_vis;
-            let toe_drop = -air_tuck * 1.8;
+            let toe_drop = -air_tuck * 1.4;
             let toe_local = [
-                Vec3::new(5.8 * toe_scale, toe_drop, -2.8 * toe_scale),
-                Vec3::new(6.8 * toe_scale, toe_drop, 0.0),
-                Vec3::new(5.8 * toe_scale, toe_drop, 2.8 * toe_scale),
-                Vec3::new(-3.8 * toe_scale, toe_drop * 0.5, 0.0),
+                Vec3::new(4.4 * toe_scale, toe_drop, -2.7 * toe_scale),
+                Vec3::new(5.2 * toe_scale, toe_drop, 0.0),
+                Vec3::new(4.4 * toe_scale, toe_drop, 2.7 * toe_scale),
+                Vec3::new(-2.4 * toe_scale, toe_drop * 0.5, 0.0),
             ];
             let mut toes = [Vec3::default(); 4];
             for i in 0..4 {
@@ -389,6 +445,7 @@ impl SparrowController {
         let shadow_fade = ((1.0 - airborne_y * 0.014).clamp(0.56, 1.0)) * lerp(1.0, 1.08, puff);
 
         SparrowPose {
+            variant: self.variant,
             body_center,
             rump_pos,
             rump_r,
