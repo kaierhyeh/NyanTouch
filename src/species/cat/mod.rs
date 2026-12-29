@@ -33,7 +33,7 @@ impl Default for DragStyle {
 pub enum Coat {
     Black,
     Orange,
-    White,
+    Bengal,
     Calico,
     MaineCoon,
     MaineCoonRed,
@@ -269,6 +269,7 @@ pub struct CatRigPose {
     /// Constant-length 12-point natural feline tail
     pub tail: [Vec3; 12],
     pub eye_mode: EyeMode,
+    #[allow(dead_code)]
     pub eye_look: Vec2,
     pub mouth_open: f32,
     pub fx_phase: f32,

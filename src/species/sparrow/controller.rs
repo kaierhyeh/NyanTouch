@@ -498,11 +498,11 @@ impl SparrowController {
         }
 
         if is_flapping {
-            // Rapid ~20 Hz short-wing flutter!
-            let flap_hz = (18.5 + (speed / 280.0).clamp(0.0, 5.0)).clamp(18.0, 24.0);
+            // Smooth 8.5-10.5 Hz avian wingbeat (6-7 frames/cycle at 60 FPS -> zero strobe/wagon-wheel lag!)
+            let flap_hz = (8.5 + (speed / 360.0).clamp(0.0, 2.0)).clamp(8.5, 10.5);
             self.flap_phase = (self.flap_phase + dt * flap_hz) % 1.0;
         } else if self.flap_blend > 0.05 {
-            self.flap_phase = (self.flap_phase + dt * 14.0) % 1.0;
+            self.flap_phase = (self.flap_phase + dt * 7.5) % 1.0;
         }
 
         self.hop_blend = lerp(
@@ -513,7 +513,7 @@ impl SparrowController {
         self.flap_blend = lerp(
             self.flap_blend,
             if is_flapping { 1.0 } else { 0.0 },
-            exp_alpha(if is_flapping { 16.0 } else { 9.0 }, dt),
+            exp_alpha(if is_flapping { 11.0 } else { 8.0 }, dt),
         );
         self.hover_height = lerp(
             self.hover_height,

@@ -59,6 +59,173 @@ impl EllipsePrim {
     }
 }
 
+/// Oriented 2D rounded-box SDF (used for Maine Coon's boxy square whisker pads & broad chin).
+#[derive(Clone, Copy)]
+pub(crate) struct RoundedBoxPrim {
+    pub cx: f32,
+    pub cy: f32,
+    pub hx: f32,
+    pub hy: f32,
+    pub r: f32,
+    pub cos_a: f32,
+    pub sin_a: f32,
+}
+
+impl RoundedBoxPrim {
+    pub fn new(cx: f32, cy: f32, hx: f32, hy: f32, r: f32, angle: f32) -> Self {
+        let (sin_a, cos_a) = angle.sin_cos();
+        Self {
+            cx,
+            cy,
+            hx,
+            hy,
+            r: r.min(hx.min(hy)),
+            cos_a,
+            sin_a,
+        }
+    }
+
+    #[inline]
+    pub fn dist(&self, px: f32, py: f32) -> f32 {
+        let dx = px - self.cx;
+        let dy = py - self.cy;
+        let lx = dx * self.cos_a + dy * self.sin_a;
+        let ly = -dx * self.sin_a + dy * self.cos_a;
+        let bx = (self.hx - self.r).max(0.0);
+        let by = (self.hy - self.r).max(0.0);
+        let qx = lx.abs() - bx;
+        let qy = ly.abs() - by;
+        qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - self.r
+    }
+}
+
+/// 2D Quadratic-Bezier Spline-Swept Thin-Plate SDF with smoothly tapered blade thickness.
+/// Produces continuous, crisp hydrodynamic fin edges (dorsal, pectoral, caudal) with zero capsule kinks.
+#[derive(Clone, Copy)]
+pub(crate) struct SplineFinPrim {
+    pts: [(f32, f32); 14],
+    root_mid: (f32, f32),
+    axis: (f32, f32),
+    inv_span2: f32,
+    root_r: f32,
+    tip_r: f32,
+    min_x: f32,
+    max_x: f32,
+    min_y: f32,
+    max_y: f32,
+}
+
+impl SplineFinPrim {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        r0: (f32, f32),
+        c_lead: (f32, f32),
+        tip: (f32, f32),
+        c_trail: (f32, f32),
+        r1: (f32, f32),
+        root_r: f32,
+        tip_r: f32,
+    ) -> Self {
+        let quad = |a: (f32, f32), c: (f32, f32), b: (f32, f32), t: f32| -> (f32, f32) {
+            let mt = 1.0 - t;
+            (
+                mt * mt * a.0 + 2.0 * mt * t * c.0 + t * t * b.0,
+                mt * mt * a.1 + 2.0 * mt * t * c.1 + t * t * b.1,
+            )
+        };
+        let mut pts = [(0.0_f32, 0.0_f32); 14];
+        // Leading edge: 7 vertices (r0 -> tip)
+        for i in 0..=6 {
+            pts[i] = quad(r0, c_lead, tip, i as f32 / 6.0);
+        }
+        // Trailing edge: 7 vertices (tip -> r1, skipping duplicate tip)
+        for i in 1..=7 {
+            pts[6 + i] = quad(tip, c_trail, r1, i as f32 / 7.0);
+        }
+        let mut min_x = f32::INFINITY;
+        let mut max_x = f32::NEG_INFINITY;
+        let mut min_y = f32::INFINITY;
+        let mut max_y = f32::NEG_INFINITY;
+        for &(x, y) in &pts {
+            min_x = min_x.min(x);
+            max_x = max_x.max(x);
+            min_y = min_y.min(y);
+            max_y = max_y.max(y);
+        }
+        let root_mid = (0.5 * (r0.0 + r1.0), 0.5 * (r0.1 + r1.1));
+        let axis = (tip.0 - root_mid.0, tip.1 - root_mid.1);
+        let span2 = (axis.0 * axis.0 + axis.1 * axis.1).max(1.0);
+        Self {
+            pts,
+            root_mid,
+            axis,
+            inv_span2: 1.0 / span2,
+            root_r,
+            tip_r,
+            min_x,
+            max_x,
+            min_y,
+            max_y,
+        }
+    }
+
+    #[inline]
+    pub fn bounds(&self) -> (f32, f32, f32, f32) {
+        let pad = self.root_r.max(self.tip_r);
+        (self.min_x - pad, self.max_x + pad, self.min_y - pad, self.max_y + pad)
+    }
+
+    #[inline]
+    pub fn dist(&self, px: f32, py: f32) -> f32 {
+        let pad = self.root_r.max(self.tip_r) + 12.0;
+        if px < self.min_x - pad
+            || px > self.max_x + pad
+            || py < self.min_y - pad
+            || py > self.max_y + pad
+        {
+            return 1000.0;
+        }
+        let n = self.pts.len();
+        let mut d2 = f32::INFINITY;
+        let mut inside = false;
+        let mut j = n - 1;
+        for i in 0..n {
+            let a = self.pts[j];
+            let b = self.pts[i];
+            let ex = b.0 - a.0;
+            let ey = b.1 - a.1;
+            let wx = px - a.0;
+            let wy = py - a.1;
+            let elen2 = ex * ex + ey * ey;
+            let t = if elen2 > 1e-6 {
+                ((wx * ex + wy * ey) / elen2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let dx = wx - ex * t;
+            let dy = wy - ey * t;
+            let cand = dx * dx + dy * dy;
+            if cand < d2 {
+                d2 = cand;
+            }
+            if (a.1 > py) != (b.1 > py) {
+                let x_int = a.0 + (py - a.1) * (b.0 - a.0) / (b.1 - a.1);
+                if px < x_int {
+                    inside = !inside;
+                }
+            }
+            j = i;
+        }
+        // Taper thickness smoothly from muscular root_r down to crisp blade-like tip_r!
+        let span_t = (((px - self.root_mid.0) * self.axis.0 + (py - self.root_mid.1) * self.axis.1)
+            * self.inv_span2)
+            .clamp(0.0, 1.0);
+        let bevel = self.root_r + (self.tip_r - self.root_r) * span_t;
+        let sd = if inside { -d2.sqrt() } else { d2.sqrt() };
+        sd - bevel
+    }
+}
+
 #[inline]
 pub(crate) fn smin(a: f32, b: f32, k: f32) -> f32 {
     if k <= 1e-4 {
@@ -199,6 +366,20 @@ pub(crate) fn marching_squares_path(
         }
 
         if poly.len() < 4 {
+            continue;
+        }
+
+        // Compute signed shoelace area (in Y-down screen coords: outer filled contours < 0, inner holes > 0).
+        // Skip microscopic inner pinholes (< 10 px^2, ~3x3 px) that otherwise punch 1px AA transparency leaks
+        // through the die-cut sticker border or fur-lock clefts at small scales, while preserving real gaps!
+        let mut area2 = 0.0_f32;
+        for i in 0..poly.len() {
+            let a = poly[i];
+            let b = poly[(i + 1) % poly.len()];
+            area2 += a.0 * b.1 - b.0 * a.1;
+        }
+        let signed_area = area2 * 0.5;
+        if signed_area > 0.0 && signed_area < 10.0 {
             continue;
         }
 

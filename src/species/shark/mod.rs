@@ -4,7 +4,9 @@ mod render;
 mod tests;
 
 pub use controller::SharkController;
-pub use render::{render_shark, render_shark_cursor_dot, render_shark_cursor_dot_for_variant};
+pub use render::{render_shark, render_shark_cursor_dot_for_variant};
+#[cfg(test)]
+pub use render::render_shark_cursor_dot;
 
 use tiny_skia::Pixmap;
 
@@ -57,6 +59,15 @@ pub enum SharkEyeMode {
     Dizzy,
 }
 
+/// Clicking bite choreography style:
+/// - `UpwardLunge` (75%): seamless 3D upward-pitched hydro-lunge & gaping chomp from current swim pose.
+/// - `JawsBreach` (25%): dramatic *Jaws*-poster vertical breach rising from underneath the cursor!
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BiteStyle {
+    UpwardLunge,
+    JawsBreach,
+}
+
 /// High-level behavioral state machine for `SharkController`.
 #[derive(Clone, Copy, Debug)]
 pub enum SharkState {
@@ -64,11 +75,14 @@ pub enum SharkState {
     Idle,
     /// Actively swimming toward the cursor with S-wave propulsion & banking turns.
     Swim,
-    /// Playful forward lunge & wide open-mouth bite chomp on click.
+    /// High-speed upward hydro-lunge or dramatic *Jaws* vertical breach chomp on click!
     Bite {
         timer: f32,
         duration: f32,
         side: PawSide,
+        start_pos: Vec2,
+        bite_pos: Vec2,
+        style: BiteStyle,
     },
     /// Smooth 360° longitudinal barrel roll (`rotate_x`) triggered by mouse wheel.
     BarrelRoll {
@@ -88,10 +102,12 @@ pub enum SharkState {
     Loading,
 }
 
-/// One movement-triggered expanding water ripple anchored at the point where the dorsal fin moved.
+/// One movement-triggered bow-wake splash plume anchored where the dorsal fin sliced through water.
 #[derive(Clone, Copy, Debug)]
 pub struct SharkRipple {
     pub world_xz: Vec2,
+    /// Normalized horizontal travel direction in world XZ when spawned (drives V-shaped bow wake).
+    pub dir_xz: Vec2,
     pub progress: f32,
     pub alpha: f32,
 }
@@ -137,6 +153,8 @@ pub struct SharkRigPose {
     pub yaw: f32,
     pub pitch: f32,
     pub roll: f32,
+    /// Per-spine-node longitudinal roll angle (enables head-first progressive corkscrew `BarrelRoll`!).
+    pub spine_rolls: [f32; 8],
     /// Head yaw/pitch including subtle S-wave head deflection.
     pub head_yaw: f32,
     pub head_pitch: f32,
@@ -147,6 +165,10 @@ pub struct SharkRigPose {
 
     /// Open mouth amount (`0.0` closed smile .. `1.0` wide playful bite chomp).
     pub mouth_open: f32,
+    /// Active click-bite style (`Some` during `Bite` to enable dramatic arched maw & double-row teeth).
+    pub bite_style: Option<BiteStyle>,
+    /// Perspective breach zoom multiplier (`1.0` normal, up to `1.16`–`1.32` during upward lunge / *Jaws* breach!).
+    pub breach_scale: f32,
     /// Cheek blush intensity (`0.0..=1.0`).
     pub blush: f32,
 

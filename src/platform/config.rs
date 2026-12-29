@@ -124,7 +124,7 @@ fn coat_to_str(c: Coat) -> &'static str {
     match c {
         Coat::Black => "black",
         Coat::Orange => "orange",
-        Coat::White => "white",
+        Coat::Bengal => "bengal",
         Coat::Calico => "calico",
         Coat::MaineCoon => "maine_coon",
         Coat::MaineCoonRed => "maine_coon_red",
@@ -135,7 +135,7 @@ fn parse_coat(s: &str) -> Option<Coat> {
     match s.trim() {
         "black" => Some(Coat::Black),
         "orange" => Some(Coat::Orange),
-        "white" => Some(Coat::White),
+        "bengal" | "white" => Some(Coat::Bengal),
         "calico" => Some(Coat::Calico),
         "maine_coon" => Some(Coat::MaineCoon),
         "maine_coon_red" => Some(Coat::MaineCoonRed),
@@ -223,6 +223,9 @@ pub(super) fn load_settings(default_lang: Lang) -> Option<SavedSettings> {
     };
     let mut preset_eye: Option<EyeStyle> = None;
     let mut preset_colors = CustomColors::default();
+    let mut preset_sticker = true;
+    let mut preset_velvet = true;
+    let mut preset_felt = false;
     let mut has_preset = false;
 
     for line in text.lines() {
@@ -276,6 +279,9 @@ pub(super) fn load_settings(default_lang: Lang) -> Option<SavedSettings> {
                     cfg.appearance.eye_style = e;
                 }
             }
+            "sticker_border" => cfg.appearance.sticker_border = v == "1" || v.eq_ignore_ascii_case("true"),
+            "velvet_shading" => cfg.appearance.velvet_shading = v == "1" || v.eq_ignore_ascii_case("true"),
+            "wool_felt" => cfg.appearance.wool_felt = v == "1" || v.eq_ignore_ascii_case("true"),
             "color_fur" => cfg.appearance.colors.fur = parse_rgb(v),
             "color_stripe" => cfg.appearance.colors.stripe = parse_rgb(v),
             "color_bib" => cfg.appearance.colors.bib = parse_rgb(v),
@@ -298,6 +304,9 @@ pub(super) fn load_settings(default_lang: Lang) -> Option<SavedSettings> {
             }
             "preset_eye_l" => preset_colors.eye_l = parse_rgb(v),
             "preset_eye_r" => preset_colors.eye_r = parse_rgb(v),
+            "preset_sticker_border" => preset_sticker = v == "1" || v.eq_ignore_ascii_case("true"),
+            "preset_velvet_shading" => preset_velvet = v == "1" || v.eq_ignore_ascii_case("true"),
+            "preset_wool_felt" => preset_felt = v == "1" || v.eq_ignore_ascii_case("true"),
             _ => {}
         }
     }
@@ -306,6 +315,9 @@ pub(super) fn load_settings(default_lang: Lang) -> Option<SavedSettings> {
         cfg.appearance.saved_preset = Some(SavedCustomPreset {
             eye_style: preset_eye.unwrap_or(EyeStyle::HOLLOW_OVAL),
             colors: preset_colors,
+            sticker_border: preset_sticker,
+            velvet_shading: preset_velvet,
+            wool_felt: preset_felt,
         });
     }
 
@@ -331,6 +343,9 @@ pub(super) fn save_settings(cfg: &SavedSettings) {
     out.push_str(&format!("show_dot={}\n", if cfg.show_dot { 1 } else { 0 }));
     out.push_str(&format!("sound_enabled={}\n", if cfg.sound_enabled { 1 } else { 0 }));
     out.push_str(&format!("eye_style={}\n", eye_style_to_str(cfg.appearance.eye_style)));
+    out.push_str(&format!("sticker_border={}\n", if cfg.appearance.sticker_border { 1 } else { 0 }));
+    out.push_str(&format!("velvet_shading={}\n", if cfg.appearance.velvet_shading { 1 } else { 0 }));
+    out.push_str(&format!("wool_felt={}\n", if cfg.appearance.wool_felt { 1 } else { 0 }));
     if let Some(c) = cfg.appearance.colors.fur {
         out.push_str(&format!("color_fur={}\n", fmt_rgb(c)));
     }
@@ -364,6 +379,9 @@ pub(super) fn save_settings(cfg: &SavedSettings) {
         if let Some(c) = p.colors.eye_r {
             out.push_str(&format!("preset_eye_r={}\n", fmt_rgb(c)));
         }
+        out.push_str(&format!("preset_sticker_border={}\n", if p.sticker_border { 1 } else { 0 }));
+        out.push_str(&format!("preset_velvet_shading={}\n", if p.velvet_shading { 1 } else { 0 }));
+        out.push_str(&format!("preset_wool_felt={}\n", if p.wool_felt { 1 } else { 0 }));
     }
     let _ = fs::write(path, out);
 }

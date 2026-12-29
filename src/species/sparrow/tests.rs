@@ -226,7 +226,7 @@ fn sparrow_all_eight_variants_render_distinctly() {
         let tile = render_tile(&c);
         let solid = count_opaque(&tile);
         assert!(
-            solid > 3500,
+            solid > 2000,
             "Variant {variant:?} drew too few opaque pixels: {solid}"
         );
         let hash = pixel_checksum(&tile);
@@ -449,7 +449,7 @@ fn generate_sparrow_snapshots() {
         c.set_facing(2.28);
         step(&mut c, 0.22);
         let tile = render_tile(&c);
-        assert!(count_opaque(&tile) > 3500, "Variant grid {variant:?} too sparse");
+        assert!(count_opaque(&tile) > 2000, "Variant grid {variant:?} too sparse");
 
         let col = (idx % 4) as i32;
         let row = (idx / 4) as i32;

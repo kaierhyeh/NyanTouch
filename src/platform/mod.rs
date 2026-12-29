@@ -1,4 +1,6 @@
 #[cfg(any(windows, target_os = "macos"))]
+mod app;
+#[cfg(any(windows, target_os = "macos"))]
 mod audio;
 #[cfg(any(windows, target_os = "macos"))]
 mod config;

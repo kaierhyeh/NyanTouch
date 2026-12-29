@@ -103,22 +103,34 @@ fn shark_behaviors_swave_bite_barrel_roll_and_dorsal_idle() {
         "S-wave tail deflection too small: min={min_tail_z:.2}, max={max_tail_z:.2}"
     );
 
-    // 2. Click -> playful open-mouth bite state & bite spark
+    // 2. Click -> physical hydro-dash with wide open mouth -> chomp snap impact splash on cursor!
     let mut bite = SharkController::new(start);
+    let init_dist = bite.cursor.sub(bite.pos).len();
     bite.on_click(PawSide::Left);
     step(&mut bite, 0.18);
-    let bp = bite.evaluate_pose();
+    let bp_dash = bite.evaluate_pose();
     assert!(
         matches!(bite.state, SharkState::Bite { .. }),
         "Expected Bite state after click, got {:?}",
         bite.state
     );
     assert!(
-        bp.mouth_open > 0.75,
-        "Expected wide open mouth during Bite peak, got {:.2}",
-        bp.mouth_open
+        bp_dash.mouth_open > 0.75,
+        "Expected wide open mouth during Dash & Bite lunge, got {:.2}",
+        bp_dash.mouth_open
     );
-    assert!(bp.fx_bite_spark.is_some(), "Expected bite comic spark FX at chomp peak");
+    // Advance to the chomp snap impact right over the cursor!
+    step(&mut bite, 0.12);
+    let dash_dist = bite.cursor.sub(bite.pos).len();
+    assert!(
+        dash_dist < init_dist - 10.0,
+        "Expected shark to dash closer to cursor: init_dist={init_dist:.1}, dash_dist={dash_dist:.1}"
+    );
+    let bp_snap = bite.evaluate_pose();
+    assert!(
+        bp_snap.fx_bite_spark.is_some(),
+        "Expected aqua chomp impact splash FX at bite snap"
+    );
 
     // 3. Scroll wheel -> 360° barrel roll progression
     let mut br = SharkController::new(start);
@@ -322,23 +334,29 @@ fn generate_shark_snapshot_02_actions() {
                 c.bank_roll = 0.20;
             }
             2 => {
-                // Open-mouth bite chomp
+                // Open-mouth bite chomp (Plan A: UpwardLunge)
                 c.yaw = 0.82;
                 c.cursor = start.add(Vec2::new(0.82_f32.cos() * 48.0, 0.82_f32.sin() * 48.0));
                 c.state = SharkState::Bite {
-                    timer: 0.24,
-                    duration: 0.54,
+                    timer: 0.28,
+                    duration: 0.66,
                     side: PawSide::Left,
+                    start_pos: c.pos,
+                    bite_pos: c.cursor,
+                    style: super::BiteStyle::UpwardLunge,
                 };
             }
             3 => {
-                // Side-profile open-mouth bite chomp (verifies crisp tucked jaw & teeth in side view!)
+                // Dramatic *Jaws* vertical breach chomp (Plan B: JawsBreach)
                 c.yaw = 0.0;
                 c.cursor = start.add(Vec2::new(55.0, 0.0));
                 c.state = SharkState::Bite {
-                    timer: 0.24,
-                    duration: 0.54,
+                    timer: 0.42,
+                    duration: 0.86,
                     side: PawSide::Right,
+                    start_pos: c.pos,
+                    bite_pos: c.cursor,
+                    style: super::BiteStyle::JawsBreach,
                 };
             }
             4 => {

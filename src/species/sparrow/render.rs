@@ -163,7 +163,8 @@ pub fn render_sparrow(pixmap: &mut Pixmap, pose: &SparrowPose, scale: f32, show_
 
     let w = pixmap.width() as f32;
     let h = pixmap.height() as f32;
-    let s = scale * 1.15;
+    // Calibrate Sparrow default (100% = SCALE_LARGE 1.28) to the cozy 0.78 visual presence!
+    let s = scale * 1.15 * (0.78 / 1.28);
     let origin = Vec2::new(w * 0.5, h * 0.64);
     let proj = |p: Vec3| project(p, origin, s);
 
@@ -1153,11 +1154,36 @@ fn draw_wing(
             pixmap.stroke_path(&wpath, &ip, &st, Transform::identity(), None);
         }
     } else {
-        // Outstretched flapping short wing with scalloped primary feather fan!
+        // Outstretched flapping short wing with scalloped primary feather fan + soft motion-smear trail!
         let p0 = proj(wing.primaries[0]);
         let p1 = proj(wing.primaries[1]);
         let p2 = proj(wing.primaries[2]);
         let p3 = proj(wing.primaries[3]);
+
+        // Soft translucent white/cream feather motion-smear fan during brisk wingbeat sweep!
+        let smear_str = ((wing.spread - 0.35) / 0.65).clamp(0.0, 1.0)
+            * (1.0 - (wing.flap_angle.abs() / 1.05).clamp(0.0, 1.0));
+        if smear_str > 0.10 {
+            let trail_dy = if wing.flap_angle < 0.0 { -11.0 * s } else { 8.5 * s };
+            let mut spb = PathBuilder::new();
+            spb.move_to(sh.x, sh.y);
+            spb.quad_to(
+                el.x,
+                el.y + trail_dy * 0.65,
+                p0.x,
+                p0.y + trail_dy,
+            );
+            spb.line_to(p0.x, p0.y);
+            spb.line_to(p2.x, p2.y);
+            spb.line_to(p3.x, p3.y + trail_dy * 0.35);
+            spb.close();
+            if let Some(spath) = spb.finish() {
+                let mut sp = Paint::default();
+                sp.set_color(rgba_clamped(0.98, 0.98, 0.96, smear_str * 0.36));
+                sp.anti_alias = true;
+                pixmap.fill_path(&spath, &sp, FillRule::Winding, Transform::identity(), None);
+            }
+        }
 
         if let Some(wpath) = build_spread_wing_path(wing, origin, s) {
             let mut fill_p = Paint::default();

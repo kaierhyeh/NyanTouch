@@ -84,14 +84,37 @@ impl CustomColors {
 pub struct SavedCustomPreset {
     pub eye_style: EyeStyle,
     pub colors: CustomColors,
+    pub sticker_border: bool,
+    pub velvet_shading: bool,
+    pub wool_felt: bool,
 }
 
 /// Active appearance customization state attached to a companion.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// Texture layers (`sticker_border`, `velvet_shading`, `wool_felt`) are independently combinable!
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AppearanceConfig {
     pub eye_style: EyeStyle,
     pub colors: CustomColors,
+    /// Die-cut outer sticker border (default `true`).
+    pub sticker_border: bool,
+    /// Smooth 3D volumetric Gaussian velvet light/rim shading (default `true`).
+    pub velvet_shading: bool,
+    /// Subtle cat-local-anchored wool-felt micro-fur texture (default `false`).
+    pub wool_felt: bool,
     pub saved_preset: Option<SavedCustomPreset>,
+}
+
+impl Default for AppearanceConfig {
+    fn default() -> Self {
+        Self {
+            eye_style: EyeStyle::default(),
+            colors: CustomColors::default(),
+            sticker_border: true,
+            velvet_shading: true,
+            wool_felt: false,
+            saved_preset: None,
+        }
+    }
 }
 
 impl AppearanceConfig {
@@ -103,6 +126,9 @@ impl AppearanceConfig {
         self.saved_preset = Some(SavedCustomPreset {
             eye_style: self.eye_style,
             colors: self.colors,
+            sticker_border: self.sticker_border,
+            velvet_shading: self.velvet_shading,
+            wool_felt: self.wool_felt,
         });
     }
 
@@ -110,6 +136,9 @@ impl AppearanceConfig {
         if let Some(p) = self.saved_preset {
             self.eye_style = p.eye_style;
             self.colors = p.colors;
+            self.sticker_border = p.sticker_border;
+            self.velvet_shading = p.velvet_shading;
+            self.wool_felt = p.wool_felt;
             true
         } else {
             false

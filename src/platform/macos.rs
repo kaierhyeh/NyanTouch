@@ -17,26 +17,19 @@ use std::time::{Duration, Instant};
 use tiny_skia::Pixmap;
 
 use crate::math::Vec2;
-use crate::render::{default_slot_rgb, render_paw_icon};
-use crate::species::appearance::{hsv_to_rgb, rgb_to_hsv, ColorSlot};
-use crate::species::cat::{CatController, SCALE_LARGE};
-use crate::species::red_panda::RedPandaController;
-use crate::species::shark::{SharkController, SharkVariant};
-use crate::species::sparrow::{SparrowController, SparrowVariant};
-use crate::species::{CompanionSpecies, PawSide, SoundCue, SpeciesKind};
+use crate::render::render_paw_icon;
+use crate::species::appearance::ColorSlot;
+use crate::species::{PawSide, SpeciesKind};
 use crate::ui::{
-    hit_test, hsv_t_from_x, render_panel, slider_scale_from_x, species_style_count, DragMode, Lang,
-    PanelState, PanelTab, PanelTarget, PANEL_H, PANEL_W, QUICK_SWATCHES,
+    render_panel, DragMode, Lang, PanelState, PanelTab, PanelTarget, PANEL_H, PANEL_W,
 };
 
+use super::app::{
+    desired_canvas_size, handle_panel_down, handle_panel_hover, handle_panel_up,
+    save_panel_settings, sync_panel_state, ActivePet, SleepPacing, CANVAS_SIZE, DOT_SIZE,
+};
 use super::audio::SoundBank;
-use super::config::{load_settings, save_settings, SavedSettings};
-
-fn desired_canvas_size(scale: f32) -> u32 {
-    let raw = (256.0 * scale.max(1.0)).ceil() as u32;
-    let clamped = raw.clamp(CANVAS_SIZE, 2240);
-    (clamped + 63) & !63
-}
+use super::config::load_settings;
 
 type Id = *mut c_void;
 type Sel = *mut c_void;
@@ -319,8 +312,6 @@ unsafe fn msg_nsstring(s: &str) -> Id {
 // Constants & Shared Events
 // ============================================================================
 
-const CANVAS_SIZE: u32 = 320;
-const DOT_SIZE: u32 = 24;
 const VK_F9_MAC: u32 = 101; // Carbon kVK_F9 (0x65)
 const KEY_ESCAPE_MAC: u16 = 53;
 
@@ -764,160 +755,8 @@ extern "C" fn panel_key_down(_this: Id, _cmd: Sel, event: Id) {
 }
 
 // ============================================================================
-// ActivePet & Main Runtime State
+// Main Runtime State (shared ActivePet / Panel handlers live in super::app)
 // ============================================================================
-
-enum NonCatSpecies {
-    Shark(SharkController),
-    RedPanda(RedPandaController),
-    Sparrow(SparrowController),
-}
-
-struct ActivePet {
-    cat: CatController,
-    other: Option<NonCatSpecies>,
-    shark_variant: SharkVariant,
-    sparrow_variant: SparrowVariant,
-}
-
-impl ActivePet {
-    fn new(start_pos: Vec2) -> Self {
-        Self {
-            cat: CatController::new(start_pos),
-            other: None,
-            shark_variant: SharkVariant::Classic,
-            sparrow_variant: SparrowVariant::TreeSparrow,
-        }
-    }
-
-    #[inline]
-    fn active(&self) -> &dyn CompanionSpecies {
-        match self.other {
-            Some(NonCatSpecies::Shark(ref s)) => s,
-            Some(NonCatSpecies::RedPanda(ref r)) => r,
-            Some(NonCatSpecies::Sparrow(ref b)) => b,
-            None => &self.cat,
-        }
-    }
-
-    #[inline]
-    fn active_mut(&mut self) -> &mut dyn CompanionSpecies {
-        match self.other {
-            Some(NonCatSpecies::Shark(ref mut s)) => s,
-            Some(NonCatSpecies::RedPanda(ref mut r)) => r,
-            Some(NonCatSpecies::Sparrow(ref mut b)) => b,
-            None => &mut self.cat,
-        }
-    }
-
-    fn set_shark_variant(&mut self, variant: SharkVariant) {
-        self.shark_variant = variant;
-        if let Some(NonCatSpecies::Shark(ref mut s)) = self.other {
-            s.set_variant(variant);
-        }
-    }
-
-    fn set_sparrow_variant(&mut self, variant: SparrowVariant) {
-        self.sparrow_variant = variant;
-        if let Some(NonCatSpecies::Sparrow(ref mut b)) = self.other {
-            b.set_variant(variant);
-        }
-    }
-
-    fn switch_to(&mut self, kind: SpeciesKind, cursor: Vec2, manual_loading: bool) {
-        if self.active().kind() == kind {
-            return;
-        }
-        let scale = self.active().scale();
-        let paused = self.active().paused();
-        let show_dot = self.active().show_dot();
-        let show_bones = self.active().show_bones();
-
-        match kind {
-            SpeciesKind::Cat => {
-                self.other = None;
-                self.cat.pos = cursor.add(Vec2::new(-54.0, -16.0));
-                self.cat.cursor = cursor;
-                self.cat.scale = scale;
-                self.cat.paused = paused;
-                self.cat.show_dot = show_dot;
-                self.cat.show_bones = show_bones;
-                self.cat.set_system_loading(manual_loading);
-            }
-            SpeciesKind::Shark => {
-                let mut s = SharkController::new(cursor);
-                s.set_variant(self.shark_variant);
-                s.set_scale(scale);
-                s.set_paused(paused);
-                s.set_show_dot(show_dot);
-                s.set_show_bones(show_bones);
-                s.set_system_loading(manual_loading);
-                s.on_mouse_move(cursor);
-                self.other = Some(NonCatSpecies::Shark(s));
-            }
-            SpeciesKind::RedPanda => {
-                let mut r = RedPandaController::new(cursor);
-                r.set_scale(scale);
-                r.set_paused(paused);
-                r.set_show_dot(show_dot);
-                r.set_show_bones(show_bones);
-                r.set_system_loading(manual_loading);
-                r.on_mouse_move(cursor);
-                self.other = Some(NonCatSpecies::RedPanda(r));
-            }
-            SpeciesKind::Sparrow => {
-                let mut b = SparrowController::new(cursor);
-                b.set_variant(self.sparrow_variant);
-                b.set_scale(scale);
-                b.set_paused(paused);
-                b.set_show_dot(show_dot);
-                b.set_show_bones(show_bones);
-                b.set_system_loading(manual_loading);
-                b.on_mouse_move(cursor);
-                self.other = Some(NonCatSpecies::Sparrow(b));
-            }
-        }
-    }
-}
-
-fn save_panel_settings(panel: &PanelState) {
-    save_settings(&SavedSettings {
-        lang: panel.lang,
-        species: panel.species,
-        coat: panel.coat,
-        shark_variant: panel.shark_variant,
-        sparrow_variant: panel.sparrow_variant,
-        drag_style: panel.drag_style,
-        scale: panel.scale,
-        show_dot: panel.show_dot,
-        sound_enabled: panel.sound_enabled,
-        appearance: panel.appearance,
-    });
-}
-
-/// Authoritative one-way sync from live runtime state into `PanelState`
-/// so the floating settings menu can never drift out of sync with the running companion.
-fn sync_panel_state(
-    panel: &mut PanelState,
-    pet: &ActivePet,
-    sound_enabled: bool,
-    manual_loading: bool,
-) {
-    panel.species = pet.active().kind();
-    panel.coat = pet.cat.coat;
-    panel.shark_variant = pet.shark_variant;
-    panel.sparrow_variant = pet.sparrow_variant;
-    panel.drag_style = pet.cat.drag_style;
-    panel.appearance = pet.cat.appearance;
-    if !panel.editing_size {
-        panel.scale = pet.active().scale();
-    }
-    panel.paused = pet.active().paused();
-    panel.show_dot = pet.active().show_dot();
-    panel.sound_enabled = sound_enabled;
-    panel.manual_load = manual_loading;
-    panel.show_bones = pet.active().show_bones();
-}
 
 struct MacAppState {
     app: Id,
@@ -945,6 +784,7 @@ struct MacAppState {
     last_cursor: Vec2,
     prev_buttons_mask: u64,
     last_tick: Instant,
+    sleep_pacing: SleepPacing,
     sleep_skip: u8,
 }
 
@@ -1139,418 +979,93 @@ unsafe fn tick_state(st: &mut MacAppState) {
             }
             InputEvent::PanelHover(lx, ly) => {
                 if st.panel_open {
-                    match st.panel_state.drag {
-                        DragMode::MovePanel => {
-                            let cur = poll_cursor_top_left();
-                            let nx = cur.x as f64 - st.panel_drag_offset.0;
-                            let ny = cur.y as f64 - st.panel_drag_offset.1;
-                            st.panel_pos = (nx, ny);
-                            set_window_top_left(
-                                st.panel_win,
-                                nx,
-                                ny,
-                                PANEL_W as f64,
-                                PANEL_H as f64,
-                            );
-                        }
-                        DragMode::Size => {
-                            let new_scale = slider_scale_from_x(lx);
-                            if (new_scale - st.pet.active().scale()).abs() > 0.002 {
-                                st.pet.active_mut().set_scale(new_scale);
-                                st.panel_state.scale = new_scale;
-                                st.panel_dirty = true;
-                            }
-                        }
-                        DragMode::Hue | DragMode::Sat | DragMode::Val => {
-                            match st.panel_state.drag {
-                                DragMode::Hue => st.panel_state.hsv.0 = hsv_t_from_x(lx) * 360.0,
-                                DragMode::Sat => st.panel_state.hsv.1 = hsv_t_from_x(lx),
-                                _ => st.panel_state.hsv.2 = hsv_t_from_x(lx),
-                            }
-                            let rgb = hsv_to_rgb(
-                                st.panel_state.hsv.0,
-                                st.panel_state.hsv.1,
-                                st.panel_state.hsv.2,
-                            );
-                            st.pet
-                                .cat
-                                .appearance
-                                .colors
-                                .set(st.panel_state.active_slot, Some(rgb));
-                            st.panel_state.appearance = st.pet.cat.appearance;
-                            if st.pet.active().kind() != SpeciesKind::Cat {
-                                st.pet
-                                    .switch_to(SpeciesKind::Cat, st.last_cursor, st.manual_loading);
-                                st.panel_state.species = SpeciesKind::Cat;
-                            }
+                    if st.panel_state.drag == DragMode::MovePanel {
+                        let cur = poll_cursor_top_left();
+                        let nx = cur.x as f64 - st.panel_drag_offset.0;
+                        let ny = cur.y as f64 - st.panel_drag_offset.1;
+                        st.panel_pos = (nx, ny);
+                        set_window_top_left(
+                            st.panel_win,
+                            nx,
+                            ny,
+                            PANEL_W as f64,
+                            PANEL_H as f64,
+                        );
+                    } else {
+                        let fx = handle_panel_hover(
+                            lx,
+                            ly,
+                            st.last_cursor,
+                            &mut st.panel_state,
+                            &mut st.pet,
+                            st.sound_bank.enabled,
+                            st.manual_loading,
+                        );
+                        if fx.appearance_changed {
                             appearance_changed = true;
-                            st.panel_dirty = true;
                         }
-                        DragMode::None | DragMode::Radial => {
-                            let h = hit_test(
-                                lx,
-                                ly,
-                                st.panel_state.tab,
-                                st.panel_state.species,
-                                st.panel_state.lang_menu_open,
-                                st.panel_state.radial_species,
-                            );
-                            if h != st.panel_state.hover {
-                                st.panel_state.hover = h;
-                                st.panel_dirty = true;
-                            }
+                        if fx.panel_dirty {
+                            st.panel_dirty = true;
                         }
                     }
                 }
             }
             InputEvent::PanelDown(lx, ly) => {
                 if st.panel_open {
-                    let target = hit_test(
+                    let fx = handle_panel_down(
                         lx,
                         ly,
-                        st.panel_state.tab,
-                        st.panel_state.species,
-                        st.panel_state.lang_menu_open,
-                        st.panel_state.radial_species,
+                        st.last_cursor,
+                        &mut st.panel_state,
+                        &mut st.pet,
+                        &mut st.sound_bank,
+                        &mut st.manual_loading,
                     );
-                    st.panel_state.hover = target;
-                    if st.panel_state.editing_size && target != PanelTarget::SizeInput {
-                        if let Some(new_scale) = st.panel_state.commit_size_edit() {
-                            st.pet.active_mut().set_scale(new_scale);
-                            save_panel_settings(&st.panel_state);
+                    if fx.start_window_drag {
+                        let c = poll_cursor_top_left();
+                        st.panel_drag_offset =
+                            (c.x as f64 - st.panel_pos.0, c.y as f64 - st.panel_pos.1);
+                    }
+                    if fx.lang_changed && !st.status_button.is_null() {
+                        let tip = msg_nsstring(tray_tip_for(st.panel_state.lang));
+                        msg1_void(st.status_button, sel(b"setToolTip:\0"), tip);
+                    }
+                    if fx.dot_visibility_changed {
+                        if st.pet.active().show_dot() && !st.pet.active().paused() {
+                            msg0_void(st.dot_win, sel(b"orderFrontRegardless\0"));
+                        } else {
+                            msg1_void(st.dot_win, sel(b"orderOut:\0"), null_mut());
                         }
+                    }
+                    if fx.appearance_changed {
+                        appearance_changed = true;
+                    }
+                    if fx.panel_dirty {
                         st.panel_dirty = true;
                     }
-                    let cur = st.last_cursor;
-                    match target {
-                        PanelTarget::HeaderDrag => {
-                            let c = poll_cursor_top_left();
-                            st.panel_drag_offset = (c.x as f64 - st.panel_pos.0, c.y as f64 - st.panel_pos.1);
-                            st.panel_state.drag = DragMode::MovePanel;
-                            st.panel_dirty = true;
-                        }
-                        PanelTarget::LangBtn => {
-                            st.panel_state.lang_menu_open = !st.panel_state.lang_menu_open;
-                            st.panel_dirty = true;
-                        }
-                        PanelTarget::LangOption(lang) => {
-                            st.panel_state.lang = lang;
-                            st.panel_state.lang_menu_open = false;
-                            if !st.status_button.is_null() {
-                                let tip = msg_nsstring(tray_tip_for(lang));
-                                msg1_void(st.status_button, sel(b"setToolTip:\0"), tip);
-                            }
-                            save_panel_settings(&st.panel_state);
-                            st.panel_dirty = true;
-                        }
-                        PanelTarget::Tab(t) => {
-                            st.panel_state.tab = t;
-                            st.panel_state.sync_hsv_from_active();
-                            st.panel_dirty = true;
-                        }
-                        PanelTarget::OutsideCard => {
-                            push_event(InputEvent::PanelClose);
-                        }
-                        PanelTarget::RadialHub | PanelTarget::RadialDismiss => {
-                            st.panel_state.radial_species = None;
-                            st.panel_state.hover = PanelTarget::None;
-                            st.panel_dirty = true;
-                        }
-                        PanelTarget::Species(sp) => {
-                            st.pet.switch_to(sp, cur, st.manual_loading);
-                            sync_panel_state(&mut st.panel_state, &st.pet, st.sound_bank.enabled, st.manual_loading);
-                            if species_style_count(sp) > 1 {
-                                st.panel_state.radial_species = Some(sp);
-                                st.panel_state.drag = DragMode::Radial;
-                                st.panel_state.hover = PanelTarget::RadialHub;
-                            } else {
-                                st.panel_state.radial_species = None;
-                            }
-                            appearance_changed = true;
-                            save_panel_settings(&st.panel_state);
-                            st.panel_dirty = true;
-                        }
-                        PanelTarget::Coat(c) => {
-                            if st.pet.cat.coat != c {
-                                st.pet.cat.appearance.colors.fur = None;
-                                st.pet.cat.appearance.colors.stripe = None;
-                                st.pet.cat.appearance.colors.bib = None;
-                            }
-                            st.pet.cat.coat = c;
-                            st.pet.switch_to(SpeciesKind::Cat, cur, st.manual_loading);
-                            st.panel_state.radial_species = None;
-                            sync_panel_state(&mut st.panel_state, &st.pet, st.sound_bank.enabled, st.manual_loading);
-                            st.panel_state.sync_hsv_from_active();
-                            appearance_changed = true;
-                            save_panel_settings(&st.panel_state);
-                            st.panel_dirty = true;
-                        }
-                        PanelTarget::SharkVariantBtn(sv) => {
-                            st.pet.set_shark_variant(sv);
-                            st.pet.switch_to(SpeciesKind::Shark, cur, st.manual_loading);
-                            st.panel_state.radial_species = None;
-                            sync_panel_state(&mut st.panel_state, &st.pet, st.sound_bank.enabled, st.manual_loading);
-                            appearance_changed = true;
-                            save_panel_settings(&st.panel_state);
-                            st.panel_dirty = true;
-                        }
-                        PanelTarget::SparrowVariantBtn(bv) => {
-                            st.pet.set_sparrow_variant(bv);
-                            st.pet.switch_to(SpeciesKind::Sparrow, cur, st.manual_loading);
-                            st.panel_state.radial_species = None;
-                            sync_panel_state(&mut st.panel_state, &st.pet, st.sound_bank.enabled, st.manual_loading);
-                            appearance_changed = true;
-                            save_panel_settings(&st.panel_state);
-                            st.panel_dirty = true;
-                        }
-                        PanelTarget::SizeInput => {
-                            st.panel_state.start_size_edit();
-                            st.panel_dirty = true;
-                        }
-                        PanelTarget::SizeReset => {
-                            if (st.pet.active().scale() - SCALE_LARGE).abs() >= 0.025 {
-                                st.panel_state.cancel_size_edit();
-                                st.pet.active_mut().set_scale(SCALE_LARGE);
-                                sync_panel_state(&mut st.panel_state, &st.pet, st.sound_bank.enabled, st.manual_loading);
-                                save_panel_settings(&st.panel_state);
-                                st.panel_dirty = true;
-                            }
-                        }
-                        PanelTarget::SizeSlider => {
-                            st.panel_state.drag = DragMode::Size;
-                            let new_scale = slider_scale_from_x(lx);
-                            st.pet.active_mut().set_scale(new_scale);
-                            st.panel_state.scale = new_scale;
-                            st.panel_dirty = true;
-                        }
-                        PanelTarget::DragStyleBtn(ds) => {
-                            st.pet.cat.drag_style = ds;
-                            st.panel_state.drag_style = ds;
-                            save_panel_settings(&st.panel_state);
-                            st.panel_dirty = true;
-                        }
-                        PanelTarget::ToggleDot => {
-                            let next_dot = !st.pet.active().show_dot();
-                            st.pet.active_mut().set_show_dot(next_dot);
-                            st.panel_state.show_dot = next_dot;
-                            if next_dot && !st.pet.active().paused() {
-                                msg0_void(st.dot_win, sel(b"orderFrontRegardless\0"));
-                            } else {
-                                msg1_void(st.dot_win, sel(b"orderOut:\0"), null_mut());
-                            }
-                            save_panel_settings(&st.panel_state);
-                            st.panel_dirty = true;
-                        }
-                        PanelTarget::ToggleSound => {
-                            st.sound_bank.enabled = !st.sound_bank.enabled;
-                            st.panel_state.sound_enabled = st.sound_bank.enabled;
-                            if st.sound_bank.enabled {
-                                let preview_cue = match st.pet.active().kind() {
-                                    SpeciesKind::Sparrow => SoundCue::Chirp,
-                                    _ => SoundCue::Meow,
-                                };
-                                st.sound_bank.play(preview_cue);
-                            } else {
-                                st.sound_bank.stop();
-                            }
-                            save_panel_settings(&st.panel_state);
-                            st.panel_dirty = true;
-                        }
-                        PanelTarget::ToggleLoad => {
-                            st.manual_loading = !st.manual_loading;
-                            st.panel_state.manual_load = st.manual_loading;
-                            st.pet.active_mut().set_system_loading(st.manual_loading);
-                            st.panel_dirty = true;
-                        }
-                        PanelTarget::ToggleBones => {
-                            let next_bones = !st.pet.active().show_bones();
-                            st.pet.active_mut().set_show_bones(next_bones);
-                            st.panel_state.show_bones = next_bones;
-                            st.panel_dirty = true;
-                        }
-                        PanelTarget::SyncEyesBtn => {
-                            let src_rgb = match st.panel_state.active_slot {
-                                ColorSlot::EyeR => st
-                                    .pet
-                                    .cat
-                                    .appearance
-                                    .colors
-                                    .eye_r
-                                    .unwrap_or_else(|| default_slot_rgb(st.pet.cat.coat, ColorSlot::EyeR)),
-                                _ => st
-                                    .pet
-                                    .cat
-                                    .appearance
-                                    .colors
-                                    .eye_l
-                                    .or(st.pet.cat.appearance.colors.eye_r)
-                                    .unwrap_or_else(|| default_slot_rgb(st.pet.cat.coat, ColorSlot::EyeL)),
-                            };
-                            st.pet.cat.appearance.colors.eye_l = Some(src_rgb);
-                            st.pet.cat.appearance.colors.eye_r = Some(src_rgb);
-                            st.pet.switch_to(SpeciesKind::Cat, cur, st.manual_loading);
-                            st.panel_state.species = SpeciesKind::Cat;
-                            st.panel_state.appearance = st.pet.cat.appearance;
-                            st.panel_state.sync_hsv_from_active();
-                            appearance_changed = true;
-                            save_panel_settings(&st.panel_state);
-                            st.panel_dirty = true;
-                        }
-                        PanelTarget::EyeShapeBtn(sh) => {
-                            st.pet.cat.appearance.eye_style.shape = sh;
-                            st.pet.switch_to(SpeciesKind::Cat, cur, st.manual_loading);
-                            st.panel_state.species = SpeciesKind::Cat;
-                            st.panel_state.appearance = st.pet.cat.appearance;
-                            appearance_changed = true;
-                            save_panel_settings(&st.panel_state);
-                            st.panel_dirty = true;
-                        }
-                        PanelTarget::EyeFillBtn(fl) => {
-                            st.pet.cat.appearance.eye_style.fill = fl;
-                            st.pet.switch_to(SpeciesKind::Cat, cur, st.manual_loading);
-                            st.panel_state.species = SpeciesKind::Cat;
-                            st.panel_state.appearance = st.pet.cat.appearance;
-                            appearance_changed = true;
-                            save_panel_settings(&st.panel_state);
-                            st.panel_dirty = true;
-                        }
-                        PanelTarget::ColorSlotBtn(slot) => {
-                            st.panel_state.active_slot = slot;
-                            st.panel_state.sync_hsv_from_active();
-                            st.panel_dirty = true;
-                        }
-                        PanelTarget::Swatch(idx) => {
-                            if let Some(&rgb) = QUICK_SWATCHES.get(idx) {
-                                st.pet
-                                    .cat
-                                    .appearance
-                                    .colors
-                                    .set(st.panel_state.active_slot, Some(rgb));
-                                st.pet.switch_to(SpeciesKind::Cat, cur, st.manual_loading);
-                                st.panel_state.species = SpeciesKind::Cat;
-                                st.panel_state.appearance = st.pet.cat.appearance;
-                                st.panel_state.hsv = rgb_to_hsv(rgb);
-                                appearance_changed = true;
-                                save_panel_settings(&st.panel_state);
-                                st.panel_dirty = true;
-                            }
-                        }
-                        PanelTarget::HueSlider | PanelTarget::SatSlider | PanelTarget::ValSlider => {
-                            st.panel_state.drag = match target {
-                                PanelTarget::HueSlider => {
-                                    st.panel_state.hsv.0 = hsv_t_from_x(lx) * 360.0;
-                                    DragMode::Hue
-                                }
-                                PanelTarget::SatSlider => {
-                                    st.panel_state.hsv.1 = hsv_t_from_x(lx);
-                                    DragMode::Sat
-                                }
-                                _ => {
-                                    st.panel_state.hsv.2 = hsv_t_from_x(lx);
-                                    DragMode::Val
-                                }
-                            };
-                            let rgb = hsv_to_rgb(
-                                st.panel_state.hsv.0,
-                                st.panel_state.hsv.1,
-                                st.panel_state.hsv.2,
-                            );
-                            st.pet
-                                .cat
-                                .appearance
-                                .colors
-                                .set(st.panel_state.active_slot, Some(rgb));
-                            st.pet.switch_to(SpeciesKind::Cat, cur, st.manual_loading);
-                            st.panel_state.species = SpeciesKind::Cat;
-                            st.panel_state.appearance = st.pet.cat.appearance;
-                            appearance_changed = true;
-                            st.panel_dirty = true;
-                        }
-                        PanelTarget::SavePresetBtn => {
-                            st.pet.cat.appearance.save_current_as_preset();
-                            st.panel_state.appearance = st.pet.cat.appearance;
-                            save_panel_settings(&st.panel_state);
-                            st.panel_dirty = true;
-                        }
-                        PanelTarget::ApplyPresetBtn => {
-                            if st.pet.cat.appearance.apply_saved_preset() {
-                                st.pet.switch_to(SpeciesKind::Cat, cur, st.manual_loading);
-                                st.panel_state.species = SpeciesKind::Cat;
-                                st.panel_state.appearance = st.pet.cat.appearance;
-                                st.panel_state.sync_hsv_from_active();
-                                appearance_changed = true;
-                                save_panel_settings(&st.panel_state);
-                                st.panel_dirty = true;
-                            }
-                        }
-                        PanelTarget::ResetColorsBtn => {
-                            st.pet.cat.appearance.reset_colors();
-                            st.pet.switch_to(SpeciesKind::Cat, cur, st.manual_loading);
-                            sync_panel_state(&mut st.panel_state, &st.pet, st.sound_bank.enabled, st.manual_loading);
-                            st.panel_state.sync_hsv_from_active();
-                            appearance_changed = true;
-                            save_panel_settings(&st.panel_state);
-                            st.panel_dirty = true;
-                        }
-                        PanelTarget::PauseBtn => push_event(InputEvent::TogglePause),
-                        PanelTarget::ExitBtn => push_event(InputEvent::Quit),
-                        PanelTarget::None => {
-                            if st.panel_state.lang_menu_open {
-                                st.panel_state.lang_menu_open = false;
-                                st.panel_dirty = true;
-                            }
-                        }
+                    if fx.close_panel {
+                        push_event(InputEvent::PanelClose);
+                    }
+                    if fx.toggle_pause {
+                        push_event(InputEvent::TogglePause);
+                    }
+                    if fx.quit {
+                        push_event(InputEvent::Quit);
                     }
                 }
             }
             InputEvent::PanelUp => {
-                if st.panel_state.drag == DragMode::Radial {
-                    st.panel_state.drag = DragMode::None;
-                    let cur = st.last_cursor;
-                    match st.panel_state.hover {
-                        PanelTarget::Coat(c) => {
-                            if st.pet.cat.coat != c {
-                                st.pet.cat.appearance.colors.fur = None;
-                                st.pet.cat.appearance.colors.stripe = None;
-                                st.pet.cat.appearance.colors.bib = None;
-                            }
-                            st.pet.cat.coat = c;
-                            st.pet.switch_to(SpeciesKind::Cat, cur, st.manual_loading);
-                            st.panel_state.radial_species = None;
-                            sync_panel_state(&mut st.panel_state, &st.pet, st.sound_bank.enabled, st.manual_loading);
-                            st.panel_state.sync_hsv_from_active();
-                            appearance_changed = true;
-                            save_panel_settings(&st.panel_state);
-                        }
-                        PanelTarget::SharkVariantBtn(sv) => {
-                            st.pet.set_shark_variant(sv);
-                            st.pet.switch_to(SpeciesKind::Shark, cur, st.manual_loading);
-                            st.panel_state.radial_species = None;
-                            sync_panel_state(&mut st.panel_state, &st.pet, st.sound_bank.enabled, st.manual_loading);
-                            appearance_changed = true;
-                            save_panel_settings(&st.panel_state);
-                        }
-                        PanelTarget::SparrowVariantBtn(bv) => {
-                            st.pet.set_sparrow_variant(bv);
-                            st.pet.switch_to(SpeciesKind::Sparrow, cur, st.manual_loading);
-                            st.panel_state.radial_species = None;
-                            sync_panel_state(&mut st.panel_state, &st.pet, st.sound_bank.enabled, st.manual_loading);
-                            appearance_changed = true;
-                            save_panel_settings(&st.panel_state);
-                        }
-                        PanelTarget::RadialDismiss => {
-                            st.panel_state.radial_species = None;
-                        }
-                        _ => {}
-                    }
-                    st.panel_dirty = true;
-                } else if st.panel_state.drag != DragMode::None {
-                    let was_move = st.panel_state.drag == DragMode::MovePanel;
-                    st.panel_state.drag = DragMode::None;
-                    if !was_move {
-                        sync_panel_state(&mut st.panel_state, &st.pet, st.sound_bank.enabled, st.manual_loading);
-                        save_panel_settings(&st.panel_state);
-                    }
+                let fx = handle_panel_up(
+                    st.last_cursor,
+                    &mut st.panel_state,
+                    &mut st.pet,
+                    st.sound_bank.enabled,
+                    st.manual_loading,
+                );
+                if fx.appearance_changed {
+                    appearance_changed = true;
+                }
+                if fx.panel_dirty {
                     st.panel_dirty = true;
                 }
             }
@@ -1612,6 +1127,16 @@ unsafe fn tick_state(st: &mut MacAppState) {
         }
     }
 
+    let now = Instant::now();
+    let dt = (now - st.last_tick).as_secs_f32();
+    st.last_tick = now;
+
+    if st.panel_open && st.panel_state.radial_species.is_some() && st.panel_state.radial_anim < 1.0 {
+        st.panel_state.radial_anim =
+            (st.panel_state.radial_anim + dt.clamp(0.004, 0.04) / 0.19).min(1.0);
+        st.panel_dirty = true;
+    }
+
     if st.panel_open && st.panel_dirty {
         render_panel(&mut st.panel_pixmap, &st.panel_state, st.panel_dpi);
         upload_pixmap_to_window(st.panel_win, &st.panel_pixmap);
@@ -1633,41 +1158,40 @@ unsafe fn tick_state(st: &mut MacAppState) {
         );
     }
 
-    // 3. Advance physics & render companion (throttled ~20 FPS while sleeping to save MacBook battery!)
-    let now = Instant::now();
-    let dt = (now - st.last_tick).as_secs_f32();
-    st.last_tick = now;
-
+    // 3. Advance physics & render companion:
+    // Keep silky 60 FPS for the first 60s of sleeping (smooth Zzz float!), then gently drop to
+    // ~20 FPS (~50 ms) after 1 minute of continuous sleep to save battery.
     if !st.pet.active().paused() {
         let is_sleeping = st.pet.active().is_sleeping();
-        if is_sleeping && !st.panel_open {
-            st.sleep_skip = (st.sleep_skip + 1) % 3;
-            if st.sleep_skip != 0 {
-                st.pet.active_mut().update(dt);
-                return;
-            }
+        let deep_sleep = st.sleep_pacing.is_deep_sleep(is_sleeping, false, now);
+        let render_this_tick = if deep_sleep && !st.panel_open {
+            st.sleep_skip = st.sleep_skip.wrapping_add(1);
+            st.sleep_skip % 3 == 0
         } else {
             st.sleep_skip = 0;
+            true
+        };
+        if render_this_tick {
+            let want_canvas = desired_canvas_size(st.pet.active().scale());
+            if want_canvas != st.canvas_size {
+                st.canvas_size = want_canvas;
+                st.pixmap = Pixmap::new(st.canvas_size, st.canvas_size).expect("resize pixmap");
+            }
+            st.pet.active_mut().update(if deep_sleep && !st.panel_open { dt * 3.0 } else { dt });
+            if let Some(cue) = st.pet.active_mut().take_sound_cue() {
+                st.sound_bank.play(cue);
+            }
+            st.pet.active().render(&mut st.pixmap);
+            upload_pixmap_to_window(st.overlay_win, &st.pixmap);
+            let cpos = st.pet.active().pos();
+            set_window_top_left(
+                st.overlay_win,
+                cpos.x as f64 - st.canvas_size as f64 * 0.5,
+                cpos.y as f64 - (st.canvas_size as f64 * 0.64),
+                st.canvas_size as f64,
+                st.canvas_size as f64,
+            );
         }
-        let want_canvas = desired_canvas_size(st.pet.active().scale());
-        if want_canvas != st.canvas_size {
-            st.canvas_size = want_canvas;
-            st.pixmap = Pixmap::new(st.canvas_size, st.canvas_size).expect("resize pixmap");
-        }
-        st.pet.active_mut().update(dt);
-        if let Some(cue) = st.pet.active_mut().take_sound_cue() {
-            st.sound_bank.play(cue);
-        }
-        st.pet.active().render(&mut st.pixmap);
-        upload_pixmap_to_window(st.overlay_win, &st.pixmap);
-        let cpos = st.pet.active().pos();
-        set_window_top_left(
-            st.overlay_win,
-            cpos.x as f64 - st.canvas_size as f64 * 0.5,
-            cpos.y as f64 - (st.canvas_size as f64 * 0.64),
-            st.canvas_size as f64,
-            st.canvas_size as f64,
-        );
     }
 }
 
@@ -1887,6 +1411,7 @@ pub fn run() {
             lang: current_lang,
             lang_menu_open: false,
             radial_species: None,
+            radial_anim: 1.0,
             tab: PanelTab::General,
             species: pet.active().kind(),
             coat: pet.cat.coat,
@@ -1939,6 +1464,7 @@ pub fn run() {
             last_cursor: init_cursor,
             prev_buttons_mask: 0,
             last_tick: Instant::now(),
+            sleep_pacing: SleepPacing::default(),
             sleep_skip: 0,
         });
         APP_STATE = Box::into_raw(state);

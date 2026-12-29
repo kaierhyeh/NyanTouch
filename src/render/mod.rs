@@ -1,30 +1,40 @@
 mod coats;
-mod face_fx;
+mod face;
+mod fx;
+mod icon;
 pub(crate) mod sdf;
 pub(crate) mod shadow;
 #[cfg(test)]
+mod snapshots;
+mod surface3d;
+#[cfg(test)]
 mod tests;
+pub(crate) mod texture;
+
+pub use self::icon::{
+    render_cursor_dot_with_appearance, render_paw_icon, rgba_to_bgra,
+};
+#[cfg(test)]
+pub use self::icon::encode_ico;
 
 use std::f32::consts::PI;
 
-use tiny_skia::{
-    Color, FillRule, LineCap, LineJoin, Mask, Paint, Path, PathBuilder, Pixmap, Stroke, Transform,
-};
+use tiny_skia::{Color, FillRule, LineCap, LineJoin, Mask, Paint, Path, Pixmap, Stroke, Transform};
 
 use crate::math::{project, Projected, Vec2, Vec3};
 use crate::species::appearance::{AppearanceConfig, ColorSlot};
 use crate::species::cat::{CatRigPose, Coat};
 
-use self::coats::{draw_body_markings, draw_head_markings};
-use self::face_fx::{
-    draw_bones_overlay, draw_cardboard_crumbs, draw_cardboard_scratches, draw_face, draw_fx,
-    draw_leap_takeoff_fx, draw_skid_marks, draw_subtle_rims, draw_yarn_ball,
+use self::coats::{draw_head_markings, draw_tail_markings, draw_torso_markings};
+use self::face::{draw_face, draw_subtle_rims};
+use self::fx::{
+    draw_bones_overlay, draw_cardboard_crumbs, draw_cardboard_scratches, draw_fx,
+    draw_leap_takeoff_fx, draw_skid_marks, draw_yarn_ball,
 };
-use self::sdf::{
-    fill_circle, fill_ellipse_rot, marching_squares_path, smin, stroke_quad_masked, EllipsePrim,
-    TaperCapsule,
-};
+use self::sdf::{marching_squares_path, smin, EllipsePrim, RoundedBoxPrim, TaperCapsule};
 use self::shadow::{draw_dynamic_planar_shadow, project_to_floor};
+use self::surface3d::{build_maine_coon_fur_locks, paint_cat_surface_3d, FurLockZone};
+use self::texture::apply_surface_textures;
 
 pub(super) struct Palette {
     pub fur: Color,
@@ -44,8 +54,12 @@ pub(super) struct Palette {
 /// Returns the default base RGB of each editable color slot for a given coat (used by the UI HSV editor).
 pub fn default_slot_rgb(coat: Coat, slot: ColorSlot) -> [u8; 3] {
     if matches!(slot, ColorSlot::EyeL | ColorSlot::EyeR) {
-        // All cats share the Black Cat's iconic warm golden-yellow default eye color!
-        return [242, 192, 54];
+        // Maine Coons default to sleek charcoal-black eyes; other cats share the iconic golden-yellow ring!
+        return if coat.is_maine_coon() {
+            [28, 30, 36]
+        } else {
+            [242, 192, 54]
+        };
     }
     match (coat, slot) {
         (Coat::Black, ColorSlot::Fur) => [10, 10, 12],
@@ -56,21 +70,21 @@ pub fn default_slot_rgb(coat: Coat, slot: ColorSlot) -> [u8; 3] {
         (Coat::Orange, ColorSlot::Stripe) => [188, 90, 24],
         (Coat::Orange, ColorSlot::Bib) => [252, 236, 212],
 
-        (Coat::White, ColorSlot::Fur) => [248, 248, 250],
-        (Coat::White, ColorSlot::Stripe) => [188, 192, 204],
-        (Coat::White, ColorSlot::Bib) => [255, 255, 255],
+        (Coat::Bengal, ColorSlot::Fur) => [234, 178, 102],
+        (Coat::Bengal, ColorSlot::Stripe) => [58, 34, 18],
+        (Coat::Bengal, ColorSlot::Bib) => [248, 232, 198],
 
-        (Coat::Calico, ColorSlot::Fur) => [248, 244, 236],
-        (Coat::Calico, ColorSlot::Stripe) => [234, 134, 48],
-        (Coat::Calico, ColorSlot::Bib) => [32, 30, 34],
+        (Coat::Calico, ColorSlot::Fur) => [250, 248, 244],
+        (Coat::Calico, ColorSlot::Stripe) => [238, 152, 64],
+        (Coat::Calico, ColorSlot::Bib) => [44, 44, 50],
 
-        (Coat::MaineCoon, ColorSlot::Fur) => [84, 98, 118],
-        (Coat::MaineCoon, ColorSlot::Stripe) => [36, 44, 58],
-        (Coat::MaineCoon, ColorSlot::Bib) => [184, 194, 210],
+        (Coat::MaineCoon, ColorSlot::Fur) => [214, 218, 223],
+        (Coat::MaineCoon, ColorSlot::Stripe) => [52, 56, 63],
+        (Coat::MaineCoon, ColorSlot::Bib) => [246, 247, 249],
 
-        (Coat::MaineCoonRed, ColorSlot::Fur) => [214, 112, 48],
-        (Coat::MaineCoonRed, ColorSlot::Stripe) => [112, 48, 22],
-        (Coat::MaineCoonRed, ColorSlot::Bib) => [252, 226, 184],
+        (Coat::MaineCoonRed, ColorSlot::Fur) => [214, 134, 74],
+        (Coat::MaineCoonRed, ColorSlot::Stripe) => [74, 46, 34],
+        (Coat::MaineCoonRed, ColorSlot::Bib) => [252, 240, 220],
 
         (_, ColorSlot::EyeL | ColorSlot::EyeR) => [242, 192, 54],
     }
@@ -111,25 +125,25 @@ pub(super) fn palette_for(coat: Coat, app: &AppearanceConfig) -> Palette {
             custom_eye_l: None,
             custom_eye_r: None,
         },
-        Coat::White => Palette {
-            fur: Color::from_rgba8(248, 248, 250, 255),
-            rim: Color::from_rgba8(188, 192, 204, 255),
-            stripe: None,
-            patch: None,
+        Coat::Bengal => Palette {
+            fur: Color::from_rgba8(234, 178, 102, 255),
+            rim: Color::from_rgba8(146, 94, 34, 255),
+            stripe: Some(Color::from_rgba8(58, 34, 18, 255)),
+            patch: Some(Color::from_rgba8(248, 232, 198, 255)),
             eye_ring_l: eye_ring,
             eye_ring_r: eye_ring,
             eye_fill,
             eye_pupil,
-            sticker: Color::from_rgba8(44, 46, 54, 255),
+            sticker: Color::from_rgba8(246, 246, 243, 255),
             is_ring_eye: true,
             custom_eye_l: None,
             custom_eye_r: None,
         },
         Coat::Calico => Palette {
-            fur: Color::from_rgba8(248, 244, 236, 255),
-            rim: Color::from_rgba8(178, 164, 150, 255),
-            stripe: Some(Color::from_rgba8(234, 134, 48, 255)),
-            patch: Some(Color::from_rgba8(32, 30, 34, 255)),
+            fur: Color::from_rgba8(250, 248, 244, 255),
+            rim: Color::from_rgba8(178, 166, 152, 255),
+            stripe: Some(Color::from_rgba8(238, 152, 64, 255)),
+            patch: Some(Color::from_rgba8(44, 44, 50, 255)),
             eye_ring_l: eye_ring,
             eye_ring_r: eye_ring,
             eye_fill,
@@ -139,34 +153,40 @@ pub(super) fn palette_for(coat: Coat, app: &AppearanceConfig) -> Palette {
             custom_eye_l: None,
             custom_eye_r: None,
         },
-        Coat::MaineCoon => Palette {
-            fur: Color::from_rgba8(84, 98, 118, 255),
-            rim: Color::from_rgba8(56, 68, 86, 255),
-            stripe: Some(Color::from_rgba8(36, 44, 58, 255)),
-            patch: Some(Color::from_rgba8(184, 194, 210, 255)),
-            eye_ring_l: eye_ring,
-            eye_ring_r: eye_ring,
-            eye_fill,
-            eye_pupil,
-            sticker: Color::from_rgba8(248, 248, 246, 255),
-            is_ring_eye: true,
-            custom_eye_l: None,
-            custom_eye_r: None,
-        },
-        Coat::MaineCoonRed => Palette {
-            fur: Color::from_rgba8(214, 112, 48, 255),
-            rim: Color::from_rgba8(156, 74, 30, 255),
-            stripe: Some(Color::from_rgba8(112, 48, 22, 255)),
-            patch: Some(Color::from_rgba8(252, 226, 184, 255)),
-            eye_ring_l: eye_ring,
-            eye_ring_r: eye_ring,
-            eye_fill,
-            eye_pupil,
-            sticker: Color::from_rgba8(248, 248, 246, 255),
-            is_ring_eye: true,
-            custom_eye_l: None,
-            custom_eye_r: None,
-        },
+        Coat::MaineCoon => {
+            let mc_eye = Color::from_rgba8(28, 30, 36, 255);
+            Palette {
+                fur: Color::from_rgba8(214, 218, 223, 255),
+                rim: Color::from_rgba8(64, 70, 80, 255),
+                stripe: Some(Color::from_rgba8(52, 56, 63, 255)),
+                patch: Some(Color::from_rgba8(246, 247, 249, 255)),
+                eye_ring_l: mc_eye,
+                eye_ring_r: mc_eye,
+                eye_fill,
+                eye_pupil,
+                sticker: Color::from_rgba8(250, 250, 248, 255),
+                is_ring_eye: true,
+                custom_eye_l: None,
+                custom_eye_r: None,
+            }
+        }
+        Coat::MaineCoonRed => {
+            let mc_eye = Color::from_rgba8(28, 30, 36, 255);
+            Palette {
+                fur: Color::from_rgba8(214, 134, 74, 255),
+                rim: Color::from_rgba8(108, 64, 42, 255),
+                stripe: Some(Color::from_rgba8(74, 46, 34, 255)),
+                patch: Some(Color::from_rgba8(252, 240, 220, 255)),
+                eye_ring_l: mc_eye,
+                eye_ring_r: mc_eye,
+                eye_fill,
+                eye_pupil,
+                sticker: Color::from_rgba8(250, 250, 248, 255),
+                is_ring_eye: true,
+                custom_eye_l: None,
+                custom_eye_r: None,
+            }
+        }
     };
 
     if let Some([r, g, b]) = app.colors.fur {
@@ -363,21 +383,21 @@ pub fn render_cat_with_appearance(
     for i in 0..spine_p.len() - 1 {
         let fluff_a = if is_mc {
             match i {
-                0 => 1.06,
-                1 => 1.05,
-                2 => 1.06,
-                3 => 1.15,
-                _ => 1.16,
+                0 => 1.03,
+                1 => 1.02,
+                2 => 1.04,
+                3 => 1.12,
+                _ => 1.12,
             }
         } else {
             1.0
         };
         let fluff_b = if is_mc {
             match i + 1 {
-                1 => 1.05,
-                2 => 1.06,
-                3 => 1.15,
-                _ => 1.16,
+                1 => 1.02,
+                2 => 1.04,
+                3 => 1.12,
+                _ => 1.12,
             }
         } else {
             1.0
@@ -392,23 +412,115 @@ pub fn render_cat_with_appearance(
         });
     }
 
+    // For Maine Coon, keep the rounded cranium graceful so the broad feline muzzle & cheek ruffs frame the face
+    // naturally without sticking out like a boxy dog snout in side profile!
     let head_ell = EllipsePrim {
         cx: head_p.x,
         cy: head_p.y,
-        rx: pose.head_rx * if is_mc { 1.12 } else { 1.0 } * s,
-        ry: pose.head_ry * if is_mc { 1.04 } else { 1.0 } * s,
+        rx: pose.head_rx * if is_mc { 1.02 } else { 1.0 } * s,
+        ry: pose.head_ry * if is_mc { 0.98 } else { 1.0 } * s,
     };
 
-    let mut ear_caps: Vec<TaperCapsule> = Vec::with_capacity(6);
-    for ear in [&ear_l_p, &ear_r_p] {
+    // Maine Coon Signature Trait 1: Proud Broad Feline Muzzle Cushion (plush from front, sleek feline profile from side!)
+    let mut mc_muzzle_boxes: Vec<RoundedBoxPrim> = Vec::new();
+    // Maine Coon Signature Trait 3: Layered Triangular Lion Chest Ruff (broad cheek-collar flaring down over upper chest
+    // while keeping the neat lower legs & cream paws clearly visible like Reference Image #4!)
+    let mut mc_mane_ells: Vec<EllipsePrim> = Vec::new();
+    if is_mc {
+        let rot_h = |v: Vec3| v.rotate_z(pose.head_pitch).rotate_x(pose.head_roll).rotate_y(pose.head_yaw);
+        let h_tilt = pose.head_roll * 0.35;
+        // Softly rounded plush whisker pads tucked gracefully into the lower face (no protruding square dog snout!)
+        for side in [-1.0_f32, 1.0] {
+            let pad_w = pose.head.add(rot_h(Vec3::new(
+                pose.head_rx * 0.56,
+                -pose.head_ry * 0.42,
+                side * pose.head_rx * 0.44,
+            )));
+            let pp = proj(pad_w);
+            mc_muzzle_boxes.push(RoundedBoxPrim::new(
+                pp.x,
+                pp.y,
+                4.8 * s,
+                3.8 * s,
+                2.2 * s,
+                h_tilt,
+            ));
+        }
+        // Soft broad feline chin cushion directly beneath the whisker pads
+        let chin_w = pose.head.add(rot_h(Vec3::new(
+            pose.head_rx * 0.52,
+            -pose.head_ry * 0.64,
+            0.0,
+        )));
+        let cp = proj(chin_w);
+        mc_muzzle_boxes.push(RoundedBoxPrim::new(cp.x, cp.y, 6.2 * s, 3.1 * s, 1.9 * s, h_tilt));
+
+        // Layered triangular lion ruff: wide cheek-to-shoulder collar tapering cleanly above the front paws!
+        let chest_c = pose.spine[3].lerp(pose.spine[4], 0.56);
+        let fwd_b = pose.spine[4].sub(pose.spine[2]).normalized();
+        let mut right_b = Vec3::new(-fwd_b.z, 0.0, fwd_b.x);
+        if right_b.len() > 1e-4 {
+            right_b = right_b.normalized();
+        } else {
+            right_b = Vec3::new(0.0, 0.0, 1.0);
+        }
+        let mane_ext = (1.0 - pose.roll_blend * 0.85).clamp(0.15, 1.0);
+        for &(lat, fwd_o, drop, rx_m, ry_m) in &[
+            // Slightly trimmed core ellipses so the directional feathered chest-ruff locks break cleanly outside the contour!
+            (-8.4_f32, 3.6_f32, 1.0_f32, 5.4_f32, 6.2_f32),
+            (8.4, 3.6, 1.0, 5.4, 6.2),
+            (-6.0, 5.8, -3.0, 6.0, 7.0),
+            (6.0, 5.8, -3.0, 6.0, 7.0),
+            (0.0, 7.0, -5.2, 6.2, 8.0),
+        ] {
+            let mut mw = chest_c
+                .add(fwd_b.scale(fwd_o * mane_ext))
+                .add(right_b.scale(lat * mane_ext))
+                .add(Vec3::new(0.0, drop * mane_ext, 0.0));
+            mw.y = mw.y.max(7.2);
+            let mp = proj(mw);
+            mc_mane_ells.push(EllipsePrim {
+                cx: mp.x,
+                cy: mp.y,
+                rx: rx_m * s,
+                ry: ry_m * s,
+            });
+        }
+    }
+
+    // Maine Coon Signature Trait 2: Tall Broad-Based Ears + ONE Single Sleek Swept Lynx Brush-Tuft per Ear!
+    // Matches Reference Image #4's graceful single swept brush tip (eliminates forked Y-antennae!).
+    let mut ear_caps: Vec<TaperCapsule> = Vec::with_capacity(12);
+    let mut mc_lynx_tips: Vec<TaperCapsule> = Vec::new();
+    let rot_h_ear = |v: Vec3| v.rotate_z(pose.head_pitch).rotate_x(pose.head_roll).rotate_y(pose.head_yaw);
+    for (ear_side, ear3, ear) in [(-1.0_f32, &pose.ear_l, &ear_l_p), (1.0_f32, &pose.ear_r, &ear_r_p)] {
         for i in 0..ear.len() - 1 {
+            let base_mul_a = if is_mc && i <= 1 { 1.30 } else { 1.0 };
+            let base_mul_b = if is_mc && i == 0 { 1.22 } else { 1.0 };
             ear_caps.push(TaperCapsule {
                 ax: ear[i].x,
                 ay: ear[i].y,
-                ra: pose.ear_radii[i] * s,
+                ra: pose.ear_radii[i] * base_mul_a * s,
                 bx: ear[i + 1].x,
                 by: ear[i + 1].y,
-                rb: pose.ear_radii[i + 1] * s,
+                rb: pose.ear_radii[i + 1] * base_mul_b * s,
+            });
+        }
+        if is_mc {
+            let tip3 = ear3[3];
+            let axis3 = tip3.sub(ear3[2]).normalized();
+            let out_w = rot_h_ear(Vec3::new(-0.14, 0.25, ear_side)).normalized();
+            let tip_p = ear[3];
+            // Single sleek swept lynx brush-tip tuft matching Reference Image #4!
+            let dir1 = axis3.scale(0.84).add(out_w.scale(0.54)).normalized();
+            let tuft1_p = proj(tip3.add(dir1.scale(8.8)));
+            mc_lynx_tips.push(TaperCapsule {
+                ax: tip_p.x,
+                ay: tip_p.y,
+                ra: 1.95 * s,
+                bx: tuft1_p.x,
+                by: tuft1_p.y,
+                rb: 0.85 * s,
             });
         }
     }
@@ -420,7 +532,7 @@ pub fn render_cat_with_appearance(
         let kn = proj(leg.knee);
         let pw = proj(leg.paw);
         let pt = proj(leg.paw_tip);
-        let r = leg.radius * if is_mc { 1.14 } else { 1.0 } * s;
+        let r = leg.radius * if is_mc { 1.06 } else { 1.0 } * s;
         leg_proj.push((sh, kn, pt, r));
         if let Some(hock_3d) = leg.hock {
             let hk = proj(hock_3d);
@@ -435,11 +547,12 @@ pub fn render_cat_with_appearance(
         }
     }
 
+    // Maine Coon Signature Trait 4: Exact 1.5x Massive Feather-Duster Plume Tail (vs v0.5.5 5.1/7.03/3.95 -> 7.65/10.54/5.93)!
     let mut tail_caps: Vec<TaperCapsule> = Vec::with_capacity(11);
     let tail_n = (tail_p.len() - 1) as f32;
     let tail_r = |f: f32| -> f32 {
         if is_mc {
-            (5.1 + (f * PI).sin() * 2.5 - f * 1.15) * s
+            (7.65 + (f * PI).sin() * 3.75 - f * 1.72) * s
         } else {
             (4.35 - f * 2.25 + (f * PI).sin() * 0.25) * s
         }
@@ -457,6 +570,33 @@ pub fn render_cat_with_appearance(
         });
     }
 
+    // Explicit directional tapered conical fur-lock capsules at Maine Coon's 4 silhouette breakers
+    // (outer cheek ruffs, chest mane/bib, hind-leg breeches, plume tail tip) — replaces high-freq outline wobble!
+    let mut mc_cheek_locks: Vec<TaperCapsule> = Vec::new();
+    let mut mc_mane_locks: Vec<TaperCapsule> = Vec::new();
+    let mut mc_breech_locks: Vec<TaperCapsule> = Vec::new();
+    let mut mc_tail_locks: Vec<TaperCapsule> = Vec::new();
+    if is_mc {
+        for fl in build_maine_coon_fur_locks(pose) {
+            let pa = proj(fl.a);
+            let pb = proj(fl.b);
+            let cap = TaperCapsule {
+                ax: pa.x,
+                ay: pa.y,
+                ra: fl.ra * s,
+                bx: pb.x,
+                by: pb.y,
+                rb: fl.rb * s,
+            };
+            match fl.zone {
+                FurLockZone::CheekRuff => mc_cheek_locks.push(cap),
+                FurLockZone::ChestMane | FurLockZone::ChestManeCore => mc_mane_locks.push(cap),
+                FurLockZone::HindBreeches(_) => mc_breech_locks.push(cap),
+                FurLockZone::TailPlume => mc_tail_locks.push(cap),
+            }
+        }
+    }
+
     let mut min_x = head_ell.cx - head_ell.rx;
     let mut max_x = head_ell.cx + head_ell.rx;
     let mut min_y = head_ell.cy - head_ell.ry;
@@ -464,13 +604,30 @@ pub fn render_cat_with_appearance(
     for cap in torso_caps
         .iter()
         .chain(ear_caps.iter())
+        .chain(mc_lynx_tips.iter())
         .chain(leg_caps.iter())
         .chain(tail_caps.iter())
+        .chain(mc_cheek_locks.iter())
+        .chain(mc_mane_locks.iter())
+        .chain(mc_breech_locks.iter())
+        .chain(mc_tail_locks.iter())
     {
         min_x = min_x.min(cap.ax - cap.ra).min(cap.bx - cap.rb);
         max_x = max_x.max(cap.ax + cap.ra).max(cap.bx + cap.rb);
         min_y = min_y.min(cap.ay - cap.ra).min(cap.by - cap.rb);
         max_y = max_y.max(cap.ay + cap.ra).max(cap.by + cap.rb);
+    }
+    for mb in &mc_muzzle_boxes {
+        min_x = min_x.min(mb.cx - mb.hx - 2.0 * s);
+        max_x = max_x.max(mb.cx + mb.hx + 2.0 * s);
+        min_y = min_y.min(mb.cy - mb.hy - 2.0 * s);
+        max_y = max_y.max(mb.cy + mb.hy + 2.0 * s);
+    }
+    for me in &mc_mane_ells {
+        min_x = min_x.min(me.cx - me.rx);
+        max_x = max_x.max(me.cx + me.rx);
+        min_y = min_y.min(me.cy - me.ry);
+        max_y = max_y.max(me.cy + me.ry);
     }
 
     let border = 1.425 * s;
@@ -480,52 +637,121 @@ pub fn render_cat_with_appearance(
     let bx1 = (max_x + pad).min(w).ceil();
     let by1 = (max_y + pad).min(h).ceil();
 
-    // Adaptive SDF marching-squares step keeps grid evaluation <1ms even at giant 1000%+ full-screen scale!
-    let step = (2.0 * (scale / 1.45).max(1.0)).clamp(2.0, 14.0);
+    // Adaptive SDF marching-squares step (`0.90 px` for Maine Coon so crisp pointed fluffy fur tufts NEVER cull!)
+    let base_step = if is_mc { 0.90_f32 } else { 2.0_f32 };
+    let step = (base_step * (scale / 1.45).max(1.0)).clamp(base_step, 14.0);
     let gw = (((bx1 - bx0) / step).ceil() as usize + 2).max(4);
     let gh = (((by1 - by0) / step).ceil() as usize + 2).max(4);
 
     let k_head = 3.4 * s;
-    let k_ear = 2.1 * s;
+    let k_muzzle = 1.9 * s; // smooth plush feline muzzle cushion blend (no blocky dog-snout shelf!)
+    let k_ear = if is_mc { 1.35 * s } else { 2.1 * s };
+    let k_tuft = 0.46 * s;         // crisp pointed feathered fur-tuft outline (genuinely fluffy silhouette, zero jitter!)
+    let k_tuft_sticker = 2.6 * s;  // smooth die-cut fillet between adjacent locks so white border stays clean!
     let k_leg = 2.2 * s;
     let k_tail = 4.0 * s;
 
     let mut field = vec![1000.0_f32; gw * gh];
+    let mut sticker_field = if is_mc { vec![1000.0_f32; gw * gh] } else { Vec::new() };
     let mut head_field = vec![1000.0_f32; gw * gh];
-    let mut body_only_field = vec![1000.0_f32; gw * gh];
+    let mut torso_field = vec![1000.0_f32; gw * gh];
+    let mut tail_field = vec![1000.0_f32; gw * gh];
     for gy in 0..gh {
         let py = by0 + gy as f32 * step;
         let row = gy * gw;
         for gx in 0..gw {
             let px = bx0 + gx as f32 * step;
 
-            let mut d_torso = 1000.0_f32;
+            let mut d_torso_core = 1000.0_f32;
             for c in &torso_caps {
-                d_torso = d_torso.min(c.dist(px, py));
+                d_torso_core = d_torso_core.min(c.dist(px, py));
             }
+            for me in &mc_mane_ells {
+                d_torso_core = smin(d_torso_core, me.dist(px, py), 1.6 * s);
+            }
+            let mut d_ml = 1000.0_f32;
+            for c in &mc_mane_locks {
+                d_ml = d_ml.min(c.dist(px, py));
+            }
+            let d_torso = if !mc_mane_locks.is_empty() {
+                smin(d_torso_core, d_ml, k_tuft)
+            } else {
+                d_torso_core
+            };
 
-            let mut d_head = head_ell.dist(px, py);
+            let mut d_head_core = head_ell.dist(px, py);
+            for mb in &mc_muzzle_boxes {
+                d_head_core = smin(d_head_core, mb.dist(px, py), k_muzzle);
+            }
             let mut d_ears = 1000.0_f32;
             for c in &ear_caps {
                 d_ears = d_ears.min(c.dist(px, py));
             }
-            d_head = smin(d_head, d_ears, k_ear);
+            let mut d_lt = 1000.0_f32;
+            for c in &mc_lynx_tips {
+                d_lt = d_lt.min(c.dist(px, py));
+            }
+            if !mc_lynx_tips.is_empty() {
+                d_ears = smin(d_ears, d_lt, 0.72 * s);
+            }
+            d_head_core = smin(d_head_core, d_ears, k_ear);
+            let mut d_cl = 1000.0_f32;
+            for c in &mc_cheek_locks {
+                d_cl = d_cl.min(c.dist(px, py));
+            }
+            let d_head = if !mc_cheek_locks.is_empty() {
+                smin(d_head_core, d_cl, k_tuft)
+            } else {
+                d_head_core
+            };
 
-            let mut d_legs = 1000.0_f32;
+            let mut d_legs_core = 1000.0_f32;
             for c in &leg_caps {
-                d_legs = d_legs.min(c.dist(px, py));
+                d_legs_core = d_legs_core.min(c.dist(px, py));
             }
-            let mut d_tail = 1000.0_f32;
-            for c in &tail_caps {
-                d_tail = d_tail.min(c.dist(px, py));
+            let mut d_bl = 1000.0_f32;
+            for c in &mc_breech_locks {
+                d_bl = d_bl.min(c.dist(px, py));
             }
+            let d_legs = if !mc_breech_locks.is_empty() {
+                smin(d_legs_core, d_bl, k_tuft)
+            } else {
+                d_legs_core
+            };
 
-            let d_body_only = smin(smin(d_torso, d_legs, k_leg), d_tail, k_tail);
-            let d = smin(smin(smin(d_torso, d_head, k_head), d_legs, k_leg), d_tail, k_tail);
+            let mut d_tail_core = 1000.0_f32;
+            for c in &tail_caps {
+                d_tail_core = d_tail_core.min(c.dist(px, py));
+            }
+            let mut d_tl = 1000.0_f32;
+            for c in &mc_tail_locks {
+                d_tl = d_tl.min(c.dist(px, py));
+            }
+            let d_tail = if !mc_tail_locks.is_empty() {
+                smin(d_tail_core, d_tl, k_tuft)
+            } else {
+                d_tail_core
+            };
+
+            let d_torso_legs = smin(d_torso, d_legs, k_leg);
+            let d = smin(smin(d_torso_legs, d_head, k_head), d_tail, k_tail);
 
             field[row + gx] = d;
+            if is_mc {
+                // Smooth die-cut sticker envelope: softly fillets deep V-clefts between adjacent fur locks
+                // while keeping outward-flicking lynx tips crisp (`0.95 * s`) so they pop clearly!
+                let d_all_locks = d_ml.min(d_cl).min(d_bl).min(d_tl);
+                let d_core = smin(
+                    smin(smin(d_torso_core, d_legs_core, k_leg), d_head_core, k_head),
+                    d_tail_core,
+                    k_tail,
+                );
+                let d_st = smin(d_core, d_all_locks, k_tuft_sticker);
+                sticker_field[row + gx] = smin(d_st, d_lt, 0.95 * s);
+            }
             head_field[row + gx] = d_head;
-            body_only_field[row + gx] = d_body_only;
+            torso_field[row + gx] = d_torso_legs;
+            tail_field[row + gx] = d_tail;
         }
     }
 
@@ -539,19 +765,23 @@ pub fn render_cat_with_appearance(
         }
     }
 
-    // Pass 1: Clean die-cut sticker border (unified crisp sticker silhouette across ALL coats)
-    if let Some(sticker_path) = marching_squares_path(&field, gw, gh, bx0, by0, step, border) {
-        let mut paint = Paint::default();
-        paint.set_color(pal.sticker);
-        paint.anti_alias = true;
-        pixmap.fill_path(&sticker_path, &paint, FillRule::Winding, Transform::identity(), None);
+    // Pass 1: Optional die-cut sticker border (independently toggleable in Appearance!)
+    if appearance.sticker_border {
+        let sf = if is_mc { &sticker_field } else { &field };
+        if let Some(sticker_path) = marching_squares_path(sf, gw, gh, bx0, by0, step, border) {
+            let mut paint = Paint::default();
+            paint.set_color(pal.sticker);
+            paint.anti_alias = true;
+            pixmap.fill_path(&sticker_path, &paint, FillRule::Winding, Transform::identity(), None);
+        }
     }
 
     let body_path = marching_squares_path(&field, gw, gh, bx0, by0, step, 0.0);
     let head_path = marching_squares_path(&head_field, gw, gh, bx0, by0, step, 0.0);
-    let body_only_path = marching_squares_path(&body_only_field, gw, gh, bx0, by0, step, 0.0);
+    let torso_path = marching_squares_path(&torso_field, gw, gh, bx0, by0, step, 0.0);
+    let tail_path = marching_squares_path(&tail_field, gw, gh, bx0, by0, step, 0.0);
 
-    // Pass 2: 100% solid fur silhouette + exact outer clip mask
+    // Pass 2: 100% solid base fur silhouette + exact outer clip mask
     let mut body_mask = Mask::new(pixmap.width(), pixmap.height());
     if let Some(ref bp) = body_path {
         let mut paint = Paint::default();
@@ -564,100 +794,159 @@ pub fn render_cat_with_appearance(
         }
     }
 
-    // Build solid head-only & torso-only sub-masks strictly intersected with `body_mask`
-    let mut head_mask = Mask::new(pixmap.width(), pixmap.height());
-    if let (Some(ref hp), Some(ref mut hm), Some(ref bm)) = (&head_path, &mut head_mask, &body_mask) {
-        hm.fill_path(hp, FillRule::Winding, true, Transform::identity());
-        for (h_px, &b_px) in hm.data_mut().iter_mut().zip(bm.data().iter()) {
-            *h_px = ((*h_px as u16 * b_px as u16) / 255) as u8;
+    // Build 3 independent solid sub-masks strictly intersected with `body_mask`: Head, Torso+Legs, Tail!
+    let build_sub_mask = |path: &Option<Path>, bm: &Option<Mask>| -> Option<Mask> {
+        let (Some(p), Some(b)) = (path, bm) else { return None; };
+        let mut sm = Mask::new(pixmap.width(), pixmap.height())?;
+        sm.fill_path(p, FillRule::Winding, true, Transform::identity());
+        for (s_px, &b_px) in sm.data_mut().iter_mut().zip(b.data().iter()) {
+            *s_px = ((*s_px as u16 * b_px as u16) / 255) as u8;
         }
-    }
-    let mut body_only_mask = Mask::new(pixmap.width(), pixmap.height());
-    if let (Some(ref bop), Some(ref mut bom), Some(ref bm)) =
-        (&body_only_path, &mut body_only_mask, &body_mask)
-    {
-        bom.fill_path(bop, FillRule::Winding, true, Transform::identity());
-        for (o_px, &b_px) in bom.data_mut().iter_mut().zip(bm.data().iter()) {
-            *o_px = ((*o_px as u16 * b_px as u16) / 255) as u8;
-        }
-    }
+        Some(sm)
+    };
+    let head_mask = build_sub_mask(&head_path, &body_mask);
+    let torso_mask = build_sub_mask(&torso_path, &body_mask);
+    let tail_mask = build_sub_mask(&tail_path, &body_mask);
 
     let mask_ref = body_mask.as_ref();
     let head_mask_ref = head_mask.as_ref().or(mask_ref);
-    let body_only_mask_ref = body_only_mask.as_ref().or(mask_ref);
+    let torso_mask_ref = torso_mask.as_ref().or(mask_ref);
+    let tail_mask_ref = tail_mask.as_ref().or(mask_ref);
 
-    // Pass 3: TRUE 3D PAINTER'S DEPTH LAYERING (100% eliminates translucent "jelly" overlap!)
-    // - Front / 3/4 / Side view (`head_in_front`): Body markings -> SOLID OPAQUE HEAD -> Head markings
-    // - Rear view (`!head_in_front`): Head markings -> SOLID OPAQUE TORSO/LEGS/TAIL -> Body markings
-    let head_in_front = head_p.depth >= spine_p[2].depth - 2.5 || pose.roll_blend > 0.35;
-    let mut fur_paint = Paint::default();
-    fur_paint.set_color(pal.fur);
-    fur_paint.anti_alias = true;
-
-    if head_in_front {
-        draw_body_markings(
-            pixmap,
-            pose,
-            coat,
-            &pal,
-            &spine_p,
-            head_p,
-            &tail_p,
-            &leg_proj,
-            origin,
-            s,
-            mask_ref,
-        );
-        // Solid opaque head volume completely occludes all torso stripes, calico back patches, and chest bib!
-        if let Some(ref hp) = head_path {
-            pixmap.fill_path(hp, &fur_paint, FillRule::Winding, Transform::identity(), mask_ref);
+    // Pass 3: Coat shading!
+    // - Bengal, Calico, Silver Maine Coon (Rock) & Autumn Red Maine Coon use our True 3D Per-Pixel Soft-Z Surface Shader!
+    // - Black & Orange Tabby retain their beloved plush 2D 3-layer depth-sorted pipeline unchanged!
+    let use_3d_surface = matches!(
+        coat,
+        Coat::Bengal | Coat::Calico | Coat::MaineCoon | Coat::MaineCoonRed
+    );
+    if use_3d_surface {
+        if let Some(bm) = mask_ref {
+            paint_cat_surface_3d(
+                pixmap, pose, coat, &pal, origin, s, scale, bm, bx0, by0, bx1, by1,
+            );
         }
-        draw_head_markings(
-            pixmap,
-            pose,
-            coat,
-            &pal,
-            &ear_l_p,
-            &ear_r_p,
-            origin,
-            s,
-            head_mask_ref,
-        );
+        // Crisp harmonious outer contour matching each 3D coat (Calico-grade readability on Maine Coons!)
+        if let Some(ref bp) = body_path {
+            let mut ink = Paint::default();
+            ink.set_color(match coat {
+                Coat::Calico => Color::from_rgba8(32, 32, 38, 255),
+                Coat::Bengal => Color::from_rgba8(74, 46, 26, 175),
+                Coat::MaineCoon => Color::from_rgba8(44, 50, 60, 232),
+                Coat::MaineCoonRed => Color::from_rgba8(68, 38, 24, 232),
+                _ => pal.rim,
+            });
+            ink.anti_alias = true;
+            let st = Stroke {
+                width: match coat {
+                    Coat::Calico => 1.50 * s,
+                    Coat::MaineCoon | Coat::MaineCoonRed => 1.22 * s,
+                    _ => 1.15 * s,
+                },
+                line_cap: LineCap::Round,
+                line_join: LineJoin::Round,
+                ..Stroke::default()
+            };
+            pixmap.stroke_path(bp, &ink, &st, Transform::identity(), None);
+        }
     } else {
-        draw_head_markings(
-            pixmap,
-            pose,
-            coat,
-            &pal,
-            &ear_l_p,
-            &ear_r_p,
-            origin,
-            s,
-            head_mask_ref,
-        );
-        // Solid opaque torso/legs/tail occludes back of head in rear-facing views!
-        if let Some(ref bop) = body_only_path {
-            pixmap.fill_path(bop, &fur_paint, FillRule::Winding, Transform::identity(), mask_ref);
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum BodyLayer {
+            Head,
+            Torso,
+            Tail,
         }
-        draw_body_markings(
+        let head_depth = head_p.depth + if pose.roll_blend > 0.35 { 12.0 } else { 2.0 };
+        let torso_depth = spine_p[2].depth;
+        let tail_depth = if tail_p.len() >= 9 {
+            0.5 * (tail_p[4].depth + tail_p[8].depth) + 0.6
+        } else {
+            spine_p[0].depth
+        };
+        let mut layers = [
+            (BodyLayer::Head, head_depth),
+            (BodyLayer::Torso, torso_depth),
+            (BodyLayer::Tail, tail_depth),
+        ];
+        layers.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+
+        let mut fur_paint = Paint::default();
+        fur_paint.set_color(pal.fur);
+        fur_paint.anti_alias = true;
+
+        for (order_idx, &(layer, _)) in layers.iter().enumerate() {
+            let needs_occlude = order_idx > 0;
+            match layer {
+                BodyLayer::Head => {
+                    if needs_occlude {
+                        if let Some(ref hp) = head_path {
+                            pixmap.fill_path(hp, &fur_paint, FillRule::Winding, Transform::identity(), mask_ref);
+                        }
+                    }
+                    draw_head_markings(
+                        pixmap,
+                        pose,
+                        coat,
+                        &pal,
+                        &ear_l_p,
+                        &ear_r_p,
+                        origin,
+                        s,
+                        head_mask_ref,
+                    );
+                }
+                BodyLayer::Torso => {
+                    if needs_occlude {
+                        if let Some(ref tp) = torso_path {
+                            pixmap.fill_path(tp, &fur_paint, FillRule::Winding, Transform::identity(), mask_ref);
+                        }
+                    }
+                    draw_torso_markings(
+                        pixmap,
+                        pose,
+                        coat,
+                        &pal,
+                        &leg_proj,
+                        origin,
+                        s,
+                        torso_mask_ref,
+                    );
+                }
+                BodyLayer::Tail => {
+                    if needs_occlude {
+                        if let Some(ref tlp) = tail_path {
+                            pixmap.fill_path(tlp, &fur_paint, FillRule::Winding, Transform::identity(), mask_ref);
+                        }
+                    }
+                    draw_tail_markings(pixmap, pose, coat, &pal, &tail_p, s, tail_mask_ref);
+                }
+            }
+        }
+    }
+
+    // Pass 4: Internal depth rims (skipped on 3D per-pixel coats which already have true 3D shading!)
+    if !use_3d_surface {
+        draw_subtle_rims(pixmap, pose, &pal, &spine_p, head_p, &tail_p, &leg_proj, s, mask_ref);
+    }
+
+    // Pass 4b: Independently combinable 3D Gaussian Velvet Shading & Cat-Local Wool Felt Texture!
+    // Applied strictly inside `body_mask` BEFORE structural AO & `draw_face` so creases & eyes remain razor-crisp!
+    if (appearance.velvet_shading || appearance.wool_felt) && body_mask.is_some() {
+        apply_surface_textures(
             pixmap,
-            pose,
-            coat,
-            &pal,
-            &spine_p,
-            head_p,
-            &tail_p,
-            &leg_proj,
-            origin,
+            body_mask.as_ref().unwrap(),
+            bx0,
+            by0,
+            bx1,
+            by1,
+            spine_p[2],
             s,
-            body_only_mask_ref,
+            appearance.velvet_shading,
+            appearance.wool_felt,
         );
     }
 
-    // Pass 4: Internal depth rims
-    draw_subtle_rims(pixmap, pose, &pal, &spine_p, head_p, &tail_p, &leg_proj, s, mask_ref);
-
-    // Pass 5: Eyes & mouth (supports all 3 customizable EyeStyle variants!)
+    // Pass 5: Eyes & mouth (supports all 3 customizable EyeStyle variants; Maine Coon defaults to crisp ring-eye!)
     draw_face(pixmap, pose, coat, appearance.eye_style, &pal, origin, s, mask_ref);
 
     // Pass 6: Effects + airborne flying cardboard paper shreds popping out over the front claws!
@@ -674,342 +963,5 @@ pub fn render_cat_with_appearance(
 
     if show_bones {
         draw_bones_overlay(pixmap, pose, &spine_p, head_p, &ear_l_p, &ear_r_p, &tail_p, origin, s);
-    }
-}
-
-/// Renders the precision cursor indicator dot in the same 2.5D die-cut sticker style as the cat.
-#[allow(dead_code)]
-pub fn render_cursor_dot(size: u32, coat: Coat) -> Pixmap {
-    render_cursor_dot_with_appearance(size, coat, &AppearanceConfig::default())
-}
-
-pub fn render_cursor_dot_with_appearance(
-    size: u32,
-    coat: Coat,
-    appearance: &AppearanceConfig,
-) -> Pixmap {
-    let mut pm = Pixmap::new(size, size).unwrap();
-    pm.fill(Color::TRANSPARENT);
-    let c = size as f32 * 0.5;
-    let s = size as f32 / 24.0;
-    let pal = palette_for(coat, appearance);
-
-    for i in 0..8 {
-        let t = i as f32 / 7.0;
-        let rx = (4.2 + t * 3.2) * s;
-        let ry = (2.4 + t * 1.9) * s;
-        let alpha = (1.0 - t) * 0.036 + 0.005;
-        fill_ellipse_rot(
-            &mut pm,
-            c,
-            c + 2.2 * s,
-            rx,
-            ry,
-            0.0,
-            Color::from_rgba(0.0, 0.0, 0.0, alpha).unwrap(),
-            None,
-        );
-    }
-
-    let r_core = 4.0 * s;
-    let r_border = r_core + 1.45 * s;
-    fill_circle(&mut pm, c, c, r_border, pal.sticker);
-    fill_circle(&mut pm, c, c, r_core, pal.fur);
-
-    if let Some(core_path) = PathBuilder::from_circle(c, c, r_core) {
-        if let Some(mut mask) = Mask::new(pm.width(), pm.height()) {
-            mask.fill_path(&core_path, FillRule::Winding, true, Transform::identity());
-            match coat {
-                Coat::Orange => {
-                    if let Some(st) = pal.stripe {
-                        stroke_quad_masked(
-                            &mut pm,
-                            (c - 2.6 * s, c - 3.6 * s),
-                            (c - 1.4 * s, c - 1.2 * s),
-                            (c - 2.0 * s, c + 1.0 * s),
-                            1.15 * s,
-                            st,
-                            Some(&mask),
-                        );
-                        stroke_quad_masked(
-                            &mut pm,
-                            (c + 1.2 * s, c - 3.8 * s),
-                            (c + 2.0 * s, c - 1.0 * s),
-                            (c + 1.0 * s, c + 1.6 * s),
-                            1.15 * s,
-                            st,
-                            Some(&mask),
-                        );
-                    }
-                }
-                Coat::Calico => {
-                    if let Some(patch) = pal.patch {
-                        fill_ellipse_rot(&mut pm, c - 2.1 * s, c - 1.8 * s, 2.5 * s, 2.1 * s, -0.3, patch, Some(&mask));
-                    }
-                    if let Some(orange) = pal.stripe {
-                        fill_ellipse_rot(&mut pm, c + 2.1 * s, c + 1.6 * s, 2.5 * s, 2.1 * s, 0.3, orange, Some(&mask));
-                    }
-                }
-                Coat::MaineCoon | Coat::MaineCoonRed => {
-                    if let Some(fluff) = pal.patch {
-                        fill_ellipse_rot(&mut pm, c, c + 2.4 * s, 3.6 * s, 2.2 * s, 0.0, fluff, Some(&mask));
-                    }
-                    if let Some(st) = pal.stripe {
-                        stroke_quad_masked(
-                            &mut pm,
-                            (c - 2.3 * s, c - 3.6 * s),
-                            (c - 1.3 * s, c - 1.4 * s),
-                            (c - 1.8 * s, c + 0.5 * s),
-                            1.1 * s,
-                            st,
-                            Some(&mask),
-                        );
-                        stroke_quad_masked(
-                            &mut pm,
-                            (c + 1.3 * s, c - 3.6 * s),
-                            (c + 1.9 * s, c - 1.2 * s),
-                            (c + 1.1 * s, c + 0.8 * s),
-                            1.1 * s,
-                            st,
-                            Some(&mask),
-                        );
-                    }
-                }
-                Coat::Black | Coat::White => {
-                    stroke_quad_masked(
-                        &mut pm,
-                        (c - 2.6 * s, c - 1.6 * s),
-                        (c - 1.2 * s, c - 3.1 * s),
-                        (c + 1.2 * s, c - 2.9 * s),
-                        0.63 * s,
-                        pal.rim,
-                        Some(&mask),
-                    );
-                }
-            }
-        }
-    }
-    pm
-}
-
-fn rounded_square_path(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<Path> {
-    let k = r * 0.5522848;
-    let mut pb = PathBuilder::new();
-    pb.move_to(x + r, y);
-    pb.line_to(x + w - r, y);
-    pb.cubic_to(x + w - r + k, y, x + w, y + r - k, x + w, y + r);
-    pb.line_to(x + w, y + h - r);
-    pb.cubic_to(x + w, y + h - r + k, x + w - r + k, y + h, x + w - r, y + h);
-    pb.line_to(x + r, y + h);
-    pb.cubic_to(x + r - k, y + h, x, y + h - r + k, x, y + h - r);
-    pb.line_to(x, y + r);
-    pb.cubic_to(x, y + r - k, x + r - k, y, x + r, y);
-    pb.close();
-    pb.finish()
-}
-
-/// Renders the original **にゃんタッチ (NyanTouch)** Japanese paw-stamp icon:
-/// solid deep-black rounded-square tile with crisp smooth pure-white border line & bold white paw pads!
-/// High contrast on BOTH Windows Light Mode and Dark Mode taskbars at every size (`16px`–`256px`).
-pub fn render_paw_icon(size: u32, with_card_bg: bool) -> Pixmap {
-    let mut pm = Pixmap::new(size, size).unwrap();
-    pm.fill(Color::TRANSPARENT);
-    let sz = size as f32;
-    let s = sz / 256.0;
-
-    let bg_black = Color::from_rgba8(18, 20, 24, 255);
-    let pure_white = Color::from_rgba8(255, 255, 255, 255);
-
-    // Full-bleed rounded-square stamp tile (fills ~96% for crisp giant taskbar tray icons!)
-    let outer_pad = if with_card_bg { 8.0 * s } else { 4.0 * s };
-    let outer_w = sz - outer_pad * 2.0;
-    let outer_r = if with_card_bg { 54.0 * s } else { 58.0 * s };
-
-    if let Some(tile_path) = rounded_square_path(outer_pad, outer_pad, outer_w, outer_w, outer_r) {
-        let mut bp = Paint::default();
-        bp.set_color(bg_black);
-        bp.anti_alias = true;
-        pm.fill_path(&tile_path, &bp, FillRule::Winding, Transform::identity(), None);
-    }
-
-    // Crisp smooth pure-white rounded-square stamp frame line (clearly separates black tile on dark taskbars!)
-    let frame_inset = if with_card_bg { 20.0 * s } else { 14.0 * s };
-    let frame_w = sz - frame_inset * 2.0;
-    let frame_r = if with_card_bg { 42.0 * s } else { 46.0 * s };
-    let frame_stroke = if with_card_bg { 11.5 * s } else { 15.0 * s };
-    if let Some(frame_path) = rounded_square_path(frame_inset, frame_inset, frame_w, frame_w, frame_r)
-    {
-        let mut wp = Paint::default();
-        wp.set_color(pure_white);
-        wp.anti_alias = true;
-        let st = Stroke {
-            width: frame_stroke,
-            line_join: LineJoin::Round,
-            line_cap: LineCap::Round,
-            ..Stroke::default()
-        };
-        pm.stroke_path(&frame_path, &wp, &st, Transform::identity(), None);
-    }
-
-    // Center & scale paw pads inside the stamp frame
-    let cx = 128.0 * s;
-    let cy = 132.0 * s;
-    let k = if with_card_bg { 1.00 * s } else { 1.06 * s };
-
-    // 4 plump pure-white oval toe beans in classic Japanese paw-stamp fan arch
-    let beans = [
-        (-56.0_f32, -10.0_f32, 18.0_f32, 24.5_f32, -0.34_f32),
-        (-21.5, -42.0, 19.0, 26.5, -0.10),
-        (21.5, -42.0, 19.0, 26.5, 0.10),
-        (56.0, -10.0, 18.0, 24.5, 0.34),
-    ];
-    for &(bx, by, rx, ry, ang) in &beans {
-        fill_ellipse_rot(
-            &mut pm,
-            cx + bx * k,
-            cy + by * k,
-            rx * k,
-            ry * k,
-            ang,
-            pure_white,
-            None,
-        );
-    }
-
-    // Plump classic rounded bell / heart-arch pure-white main metacarpal pad (exact smooth Bézier!)
-    let x = |lx: f32| cx + lx * k;
-    let y = |ly: f32| cy + ly * k;
-    let mut pb = PathBuilder::new();
-    // Start at top apex of main pad
-    pb.move_to(x(0.0), y(-6.0));
-    // Smooth right slope down into plump right lower lobe
-    pb.cubic_to(x(22.0), y(-6.0), x(52.0), y(24.0), x(54.0), y(44.0));
-    pb.cubic_to(x(55.5), y(60.0), x(42.0), y(68.0), x(26.0), y(64.5));
-    // Gentle upward arch across the bottom edge of the paw pad
-    pb.cubic_to(x(11.0), y(61.0), x(-11.0), y(61.0), x(-26.0), y(64.5));
-    // Symmetric plump left lower lobe sweeping smoothly back to top apex
-    pb.cubic_to(x(-42.0), y(68.0), x(-55.5), y(60.0), x(-54.0), y(44.0));
-    pb.cubic_to(x(-52.0), y(24.0), x(-22.0), y(-6.0), x(0.0), y(-6.0));
-    pb.close();
-
-    if let Some(pad_path) = pb.finish() {
-        let mut wp = Paint::default();
-        wp.set_color(pure_white);
-        wp.anti_alias = true;
-        pm.fill_path(&pad_path, &wp, FillRule::Winding, Transform::identity(), None);
-    }
-
-    pm
-}
-
-/// Encodes a set of square Pixmaps into a standard Windows multi-resolution `.ico` binary.
-/// Uses uncompressed 32-bit BGRA DIB entries for sizes < 256 (100% compatible with all Windows APIs)
-/// and PNG compression for 256x256 (compact Vista+ standard).
-#[allow(dead_code)]
-pub fn encode_ico(icons: &[Pixmap]) -> Vec<u8> {
-    let mut payloads: Vec<(u8, u8, Vec<u8>)> = Vec::with_capacity(icons.len());
-    for pm in icons {
-        let w = pm.width();
-        let h = pm.height();
-        let wb = if w >= 256 { 0u8 } else { w as u8 };
-        let hb = if h >= 256 { 0u8 } else { h as u8 };
-
-        if w >= 256 || h >= 256 {
-            let png = pm.encode_png().expect("encode icon png");
-            payloads.push((wb, hb, png));
-        } else {
-            // Standard 32-bit BGRA ICO DIB (BITMAPINFOHEADER + bottom-up straight BGRA + 1-bit AND mask)
-            let and_stride = ((w as usize + 31) / 32) * 4;
-            let xor_size = (w as usize) * (h as usize) * 4;
-            let and_size = and_stride * (h as usize);
-            let mut dib = Vec::with_capacity(40 + xor_size + and_size);
-
-            // BITMAPINFOHEADER (40 bytes)
-            dib.extend_from_slice(&40u32.to_le_bytes()); // biSize
-            dib.extend_from_slice(&(w as i32).to_le_bytes()); // biWidth
-            dib.extend_from_slice(&((h * 2) as i32).to_le_bytes()); // biHeight (XOR + AND)
-            dib.extend_from_slice(&1u16.to_le_bytes()); // biPlanes
-            dib.extend_from_slice(&32u16.to_le_bytes()); // biBitCount
-            dib.extend_from_slice(&0u32.to_le_bytes()); // biCompression (BI_RGB)
-            dib.extend_from_slice(&((xor_size + and_size) as u32).to_le_bytes()); // biSizeImage
-            dib.extend_from_slice(&0i32.to_le_bytes());
-            dib.extend_from_slice(&0i32.to_le_bytes());
-            dib.extend_from_slice(&0u32.to_le_bytes());
-            dib.extend_from_slice(&0u32.to_le_bytes());
-
-            // Bottom-up un-premultiplied BGRA pixels
-            let src = pm.data();
-            for row in (0..h as usize).rev() {
-                for col in 0..w as usize {
-                    let i = (row * w as usize + col) * 4;
-                    let a = src[i + 3];
-                    let (r, g, b) = if a == 0 {
-                        (0, 0, 0)
-                    } else if a == 255 {
-                        (src[i], src[i + 1], src[i + 2])
-                    } else {
-                        let af = a as f32 / 255.0;
-                        (
-                            (src[i] as f32 / af).min(255.0) as u8,
-                            (src[i + 1] as f32 / af).min(255.0) as u8,
-                            (src[i + 2] as f32 / af).min(255.0) as u8,
-                        )
-                    };
-                    dib.extend_from_slice(&[b, g, r, a]);
-                }
-            }
-
-            // Bottom-up 1-bit AND mask (bit=1 where fully transparent)
-            for row in (0..h as usize).rev() {
-                let mut mask_row = vec![0u8; and_stride];
-                for col in 0..w as usize {
-                    let i = (row * w as usize + col) * 4;
-                    if src[i + 3] == 0 {
-                        mask_row[col / 8] |= 1 << (7 - (col % 8));
-                    }
-                }
-                dib.extend_from_slice(&mask_row);
-            }
-
-            payloads.push((wb, hb, dib));
-        }
-    }
-
-    let count = payloads.len() as u16;
-    let header_size = 6 + 16 * payloads.len();
-    let total_size = header_size + payloads.iter().map(|(_, _, p)| p.len()).sum::<usize>();
-    let mut out = Vec::with_capacity(total_size);
-
-    // ICONDIR
-    out.extend_from_slice(&0u16.to_le_bytes());
-    out.extend_from_slice(&1u16.to_le_bytes());
-    out.extend_from_slice(&count.to_le_bytes());
-
-    let mut offset = header_size as u32;
-    for (wb, hb, data) in &payloads {
-        out.push(*wb);
-        out.push(*hb);
-        out.push(0); // color count
-        out.push(0); // reserved
-        out.extend_from_slice(&1u16.to_le_bytes()); // planes
-        out.extend_from_slice(&32u16.to_le_bytes()); // bit count
-        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        out.extend_from_slice(&offset.to_le_bytes());
-        offset += data.len() as u32;
-    }
-
-    for (_, _, data) in &payloads {
-        out.extend_from_slice(data);
-    }
-
-    out
-}
-
-pub fn rgba_to_bgra(src: &[u8], dst: &mut [u8]) {
-    for (s, d) in src.chunks_exact(4).zip(dst.chunks_exact_mut(4)) {
-        d[0] = s[2];
-        d[1] = s[1];
-        d[2] = s[0];
-        d[3] = s[3];
     }
 }

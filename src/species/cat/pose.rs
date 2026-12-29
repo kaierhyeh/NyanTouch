@@ -371,6 +371,15 @@ impl CatController {
         let rest_floor = (sit + lie + sleep).clamp(0.0, 1.0);
         let stretch_pulse = (t * 9.5).sin() * 0.45 * stretch_peak;
 
+        // Dedicated Maine Coon skeletal proportion overrides:
+        // +16% elongated large-breed torso, +18% taller legs, larger ears, and lower head-to-body ratio!
+        let is_mc = self.coat.is_maine_coon();
+        let mc_torso = if is_mc { 1.16 } else { 1.0 };
+        let mc_leg = if is_mc { 1.18 } else { 1.0 };
+        let mc_upright = (1.0 - lie).max(0.0) * (1.0 - sleep).max(0.0) * (1.0 - roll_blend);
+        let mc_pelvis_lift = if is_mc { lerp(3.4, 1.2, sit) * mc_upright } else { 0.0 };
+        let mc_chest_lift = if is_mc { lerp(3.5, 2.8, sit) * mc_upright } else { 0.0 };
+
         let pelvis_y = lerp(20.2, 11.4, sit);
         let pelvis_y = lerp(pelvis_y, 9.6, lie);
         let pelvis_y = lerp(pelvis_y, 9.2, sleep);
@@ -379,6 +388,7 @@ impl CatController {
         let pelvis_y = lerp(pelvis_y, 27.6 + stretch_pulse * 0.8, stretch_pelvis);
         let pelvis_y = lerp(pelvis_y, lerp(16.8, 15.2, run_extend), self.run_blend);
         let pelvis_y = (lerp(pelvis_y, 13.0, roll_blend)
+            + mc_pelvis_lift
             - swat_pelvis_drop
             - leap_crouch * 6.5
             - leap_land * 5.2
@@ -398,6 +408,7 @@ impl CatController {
         let chest_y = lerp(chest_y, 10.2 - stretch_pulse * 0.5, stretch_chest);
         let chest_y = lerp(chest_y, lerp(15.6, 17.4, run_extend), self.run_blend);
         let chest_y = (lerp(chest_y, 15.0, roll_blend)
+            + mc_chest_lift
             + chest_rear_up
             - leap_crouch * 6.2
             - leap_prep * 7.8
@@ -417,6 +428,7 @@ impl CatController {
             self.head_yaw_rel.sin() * 4.2 * (1.0 - lie) * (1.0 - sleep) * (1.0 - roll_blend);
 
         let half_len = 13.2
+            * mc_torso
             * body_stretch
             * (1.0 + 0.24 * stretch_chest + 0.14 * scratch_drag + stretch_pulse * 0.015)
             * lerp(1.0, 0.56, sit)
@@ -474,7 +486,7 @@ impl CatController {
             + 2.4 * scratch_drag
             + 2.2 * yarn_push;
         let head_y_off = lerp(lerp(11.6, 12.6, sit), 9.2, lie);
-        let head_y_off = lerp(head_y_off, 4.8, sleep) - 1.8 * scratch_drag;
+        let head_y_off = lerp(head_y_off, 4.8, sleep) - 1.8 * scratch_drag + if is_mc { 0.85 * mc_upright } else { 0.0 };
         let head_y_off = lerp(head_y_off, 9.4, yarn_push);
         let head_y_off = lerp(head_y_off, 7.2, stretch_chest);
         let head_stand = Vec3::new(
@@ -485,12 +497,11 @@ impl CatController {
         let head_roll_pos = Vec3::new(6.8, 12.2 + jump_y, 0.0);
         let head_local = head_stand.lerp(head_roll_pos, roll_blend);
 
-        let head_rx = lerp(15.8, 13.6, roll_blend);
-        let head_ry = lerp(14.0, 13.0, roll_blend);
+        let head_rx = lerp(if is_mc { 14.9 } else { 15.8 }, 13.6, roll_blend);
+        let head_ry = lerp(if is_mc { 13.2 } else { 14.0 }, 13.0, roll_blend);
 
-        let is_mc = self.coat.is_maine_coon();
-        let mc_ear_h = if is_mc { 5.2 } else { 0.0 };
-        let mc_ear_w = if is_mc { 1.0 } else { 0.0 };
+        let mc_ear_h = if is_mc { 6.8 } else { 0.0 };
+        let mc_ear_w = if is_mc { 1.45 } else { 0.0 };
         let ear_twitch = if (t * 0.9).sin() > 0.96 && sleep < 0.5 {
             (t * 28.0).sin() * 0.15
         } else {
@@ -662,7 +673,7 @@ impl CatController {
                 let lift_y = self.foot_step[i]
                     .map(|st| (st.timer / st.duration * PI).sin() * 5.2)
                     .unwrap_or(0.0);
-                let pinned = Vec3::new(lx, 3.5 + lift_y, lz);
+                let pinned = Vec3::new(lx * mc_torso, 3.5 + lift_y, lz);
                 paw = paw.lerp(pinned, self.foot_pin_blend);
             }
 
@@ -776,26 +787,27 @@ impl CatController {
             }
 
             if is_front {
-                let mut l1 = 8.5;
-                let mut l2 = 8.5;
+                let base_l = 8.5 * mc_leg;
+                let mut l1 = base_l;
+                let mut l2 = base_l;
                 let mut bend_dir = Vec3::new(-1.0, 0.2, side * 0.1);
                 if stretch_paw > 0.01 {
                     let reach_dist = paw.sub(shoulder).len();
-                    let tight_stretch = (reach_dist * 0.515).max(8.5);
+                    let tight_stretch = (reach_dist * 0.515).max(base_l);
                     l1 = lerp(l1, tight_stretch, stretch_paw);
                     l2 = lerp(l2, tight_stretch, stretch_paw);
                     bend_dir = bend_dir.lerp(Vec3::new(0.0, -1.0, side * 0.08), stretch_paw);
                 }
                 if leap_air > 0.01 {
                     let reach_dist = paw.sub(shoulder).len();
-                    let tight_leap = (reach_dist * 0.515).max(8.5);
+                    let tight_leap = (reach_dist * 0.515).max(base_l);
                     l1 = lerp(l1, tight_leap, leap_air);
                     l2 = lerp(l2, tight_leap, leap_air);
                     bend_dir = bend_dir.lerp(Vec3::new(-0.2, -0.95, side * 0.2), leap_air);
                 }
                 if yarn_push > 0.01 {
                     let reach_dist = paw.sub(shoulder).len();
-                    let tight_push = (reach_dist * 0.52).max(8.5);
+                    let tight_push = (reach_dist * 0.52).max(base_l);
                     l1 = lerp(l1, tight_push, yarn_push);
                     l2 = lerp(l2, tight_push, yarn_push);
                     bend_dir = bend_dir.lerp(Vec3::new(-0.2, -0.95, side * 0.15), yarn_push);
@@ -825,7 +837,7 @@ impl CatController {
                     }
                     paw = swat_pos;
                     let reach_dist = paw.sub(shoulder).len();
-                    let tight_len = (reach_dist * 0.515).max(8.8);
+                    let tight_len = (reach_dist * 0.515).max(base_l + 0.3);
                     let swat_blend = (w_clamped + whip * 0.6 + s_clamped).clamp(0.0, 1.0);
                     l1 = lerp(l1, tight_len, swat_blend);
                     l2 = lerp(l2, tight_len, swat_blend);
@@ -847,7 +859,7 @@ impl CatController {
                     hock: None,
                     paw,
                     paw_tip,
-                    radius: lerp(3.95, 3.4, roll_blend),
+                    radius: lerp(if is_mc { 3.72 } else { 3.95 }, 3.4, roll_blend),
                 };
             } else {
                 let stride_total = walk_dx + trot_dx + run_dx;
@@ -859,11 +871,11 @@ impl CatController {
                 );
                 let stifle = Vec3::new(
                     hip.x + lerp(2.8, 6.2, sit) + stride_total * 0.32,
-                    (hip.y - lerp(6.0, 1.4, sit) + lift_total * 0.42).max(6.8),
+                    (hip.y - lerp(6.0, 1.4, sit) * mc_leg + lift_total * 0.42).max(6.8),
                     hip.z,
                 );
                 let hock_bend = Vec3::new(-1.0, 0.20, side * 0.06);
-                let mut hock = solve_two_bone_ik(stifle, paw, 7.6, 7.2, hock_bend);
+                let mut hock = solve_two_bone_ik(stifle, paw, 7.6 * mc_leg, 7.2 * mc_leg, hock_bend);
                 if sit > 0.01 {
                     let sit_hock = Vec3::new(hip.x - 3.2, 4.2, hip.z);
                     hock = hock.lerp(sit_hock, sit * 0.90);
@@ -880,7 +892,7 @@ impl CatController {
                     hock: Some(hock_final),
                     paw,
                     paw_tip,
-                    radius: lerp(3.85, 3.4, roll_blend),
+                    radius: lerp(if is_mc { 3.65 } else { 3.85 }, 3.4, roll_blend),
                 };
             }
         }

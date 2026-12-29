@@ -4,43 +4,46 @@ use crate::math::{damp_angle, damp_spring, exp_alpha, lerp, smoothstep, wrap_ang
 use crate::species::{PawSide, SoundCue};
 
 use super::{
-    SharkCap, SharkEyeMode, SharkRigPose, SharkRipple, SharkState, SharkVariant,
+    BiteStyle, SharkCap, SharkEyeMode, SharkRigPose, SharkRipple, SharkState, SharkVariant,
     SHARK_SCALE_DEFAULT,
 };
 
 #[derive(Clone, Copy, Debug)]
 struct WaterRipple {
     orbit_xz: Vec2,
+    dir_xz: Vec2,
     age: f32,
     duration: f32,
 }
 
 /// Variant-specific base local spine profile: `(x, y, radius)` from snout (`0`) to caudal base (`7`).
+/// Tuned to streamlined hydrodynamic `3.3:1 – 3.6:1` length-to-width proportions with sleek ventral-to-tail taper.
 fn spine_profile(variant: SharkVariant) -> ([f32; 8], [f32; 8], [f32; 8]) {
     match variant {
         SharkVariant::Classic => (
-            // Sleek, extended, smoothly tapered pointed snout (no blunt forehead bump!)
-            [31.0, 18.8, 8.4, -1.2, -10.5, -18.5, -25.2, -31.0],
-            [1.6, 0.7, 0.0, -0.2, -0.4, -0.4, -0.2, 0.0],
-            [2.35, 8.7, 12.6, 11.9, 9.4, 6.6, 4.3, 2.8],
+            // Iconic deep-bellied Great White torpedo silhouette matching the bottom-left reference:
+            // taut sloping dorsal line to conical snout (~58% height), deep muscular mid-torso, lean peduncle!
+            [40.6, 26.6, 11.6, -2.4, -15.4, -26.4, -35.0, -41.5],
+            [ 2.2,  2.4,  1.6,  0.5,  -0.6,  -1.0,  -0.6,   0.0],
+            [1.35,  7.6, 11.4, 11.8,   8.6,   5.2,   2.9,  2.10],
         ),
         SharkVariant::Hammerhead => (
-            // Sleek torpedo body tapering into a crisp neck behind the wide T-shaped cephalofoil
-            [25.6, 16.4, 7.8, -1.2, -10.4, -18.4, -25.2, -31.0],
+            // Sleek 3.4:1 streamlined body tapering smoothly behind the rounded cephalofoil
+            [32.5, 21.8, 10.2, -1.5, -13.4, -24.4, -33.2, -40.2],
             [0.9, 0.5, 0.0, -0.2, -0.4, -0.4, -0.2, 0.0],
-            [4.5, 8.8, 12.2, 11.6, 9.1, 6.4, 4.2, 2.7],
+            [4.4, 7.9, 10.7, 10.1, 7.7, 5.1, 3.1, 2.0],
         ),
         SharkVariant::WhaleShark => (
-            // Gently flattened, wider cute broad snout with sturdy oceanic torso
-            [25.6, 17.6, 8.2, -1.2, -10.5, -18.5, -25.2, -31.0],
+            // Broad flat squared-off head tapering gracefully into a long sleek 3.3:1 rear body
+            [33.5, 23.0, 10.5, -1.8, -14.2, -25.2, -34.0, -41.2],
             [0.2, 0.2, 0.0, -0.2, -0.4, -0.4, -0.2, 0.0],
-            [6.2, 11.2, 13.7, 12.6, 9.8, 6.8, 4.4, 2.9],
+            [6.6, 11.0, 12.4, 10.6, 7.8, 5.1, 3.1, 2.0],
         ),
         SharkVariant::Orca => (
-            // Sleek pointed dolphin-orca snout with smooth hydrodynamic melon forehead
-            [30.6, 18.8, 8.4, -1.2, -10.5, -18.5, -25.2, -31.0],
-            [1.1, 0.8, 0.1, -0.2, -0.4, -0.4, -0.2, 0.0],
-            [2.7, 9.6, 13.2, 12.4, 9.8, 6.8, 4.4, 2.9],
+            // Bold sleek oceanic Orca body behind a rounded jet-black melon dome (no dolphin beak!)
+            [33.0, 22.2, 10.2, -1.5, -13.5, -24.5, -33.2, -40.2],
+            [1.0, 1.0, 0.2, -0.1, -0.4, -0.4, -0.2, 0.0],
+            [5.6, 10.5, 12.1, 11.3, 8.6, 5.6, 3.4, 2.25],
         ),
     }
 }
@@ -94,6 +97,7 @@ pub struct SharkController {
 
     pub(super) pending_sound: Option<SoundCue>,
     pending_bite: Option<PawSide>,
+    bite_rng: u32,
 }
 
 impl SharkController {
@@ -133,6 +137,7 @@ impl SharkController {
             show_bones: false,
             pending_sound: None,
             pending_bite: None,
+            bite_rng: 1,
         }
     }
 
@@ -170,6 +175,20 @@ impl SharkController {
         self.left_down = false;
     }
 
+    fn compute_bite_target(&self) -> Vec2 {
+        let to_cur = self.cursor.sub(self.pos);
+        let dist = to_cur.len();
+        let dir = if dist > 1.0 {
+            to_cur.scale(1.0 / dist)
+        } else {
+            Vec2::new(self.yaw.cos(), self.yaw.sin())
+        };
+        // Position shark center so its snapping snout/jaws land RIGHT ON TOP of the cursor dot!
+        let snout_offset = 24.0 * self.scale;
+        let desired_travel = (dist - snout_offset).clamp(18.0 * self.scale, 165.0 * self.scale);
+        self.pos.add(dir.scale(desired_travel))
+    }
+
     pub fn on_click(&mut self, side: PawSide) {
         self.idle_timer = 0.0;
         self.wake_accum = 0.0;
@@ -177,15 +196,36 @@ impl SharkController {
             self.pending_bite = Some(side);
             return;
         }
-        let duration = match side {
-            PawSide::Both => 0.62,
-            _ => 0.54,
+        // 75% Plan A (`UpwardLunge`) vs 25% Plan B (`JawsBreach` surprise vertical poster breach!)
+        self.bite_rng = self.bite_rng.wrapping_add(1);
+        let mix = (self.bite_rng.wrapping_mul(2_654_435_761)) ^ ((self.time * 1000.0) as u32);
+        let style = if (mix & 3) == 0 {
+            BiteStyle::JawsBreach
+        } else {
+            BiteStyle::UpwardLunge
+        };
+        let duration = match style {
+            BiteStyle::JawsBreach => 0.86,
+            BiteStyle::UpwardLunge => match side {
+                PawSide::Both => 0.70,
+                _ => 0.66,
+            },
+        };
+        let start_pos = self.pos;
+        let bite_pos = if style == BiteStyle::JawsBreach {
+            // Breach straight up from directly underneath the cursor!
+            self.cursor.add(Vec2::new(0.0, 12.0 * self.scale))
+        } else {
+            self.compute_bite_target()
         };
         self.pending_sound = Some(SoundCue::PawTap);
         self.state = SharkState::Bite {
             timer: 0.0,
             duration,
             side,
+            start_pos,
+            bite_pos,
+            style,
         };
     }
 
@@ -259,22 +299,18 @@ impl SharkController {
         self.cursor_vel = self.cursor_vel.scale((-10.0 * dt).exp());
 
         // Advance active action states
+        let mut bite_finished = false;
+        let mut next_bite_side: Option<PawSide> = None;
         match &mut self.state {
             SharkState::Bite {
-                timer, duration, ..
+                timer,
+                duration,
+                ..
             } => {
                 *timer += dt;
                 if *timer >= *duration {
-                    if let Some(next_side) = self.pending_bite.take() {
-                        let d = if next_side == PawSide::Both { 0.62 } else { 0.54 };
-                        self.state = SharkState::Bite {
-                            timer: 0.0,
-                            duration: d,
-                            side: next_side,
-                        };
-                    } else {
-                        self.state = SharkState::Idle;
-                    }
+                    bite_finished = true;
+                    next_bite_side = self.pending_bite.take();
                 }
             }
             SharkState::BarrelRoll {
@@ -311,13 +347,97 @@ impl SharkController {
             _ => {}
         }
 
-        // Cursor following & fluid steering
+        // Apply queued bite transition cleanly outside the `&mut self.state` borrow
+        if bite_finished {
+            if let Some(ns) = next_bite_side {
+                self.bite_rng = self.bite_rng.wrapping_add(1);
+                let mix = (self.bite_rng.wrapping_mul(2_654_435_761)) ^ ((self.time * 1000.0) as u32);
+                let style = if (mix & 3) == 0 {
+                    BiteStyle::JawsBreach
+                } else {
+                    BiteStyle::UpwardLunge
+                };
+                let d = match style {
+                    BiteStyle::JawsBreach => 0.86,
+                    BiteStyle::UpwardLunge => if ns == PawSide::Both { 0.70 } else { 0.66 },
+                };
+                let sp = self.pos;
+                let bp = if style == BiteStyle::JawsBreach {
+                    self.cursor.add(Vec2::new(0.0, 12.0 * self.scale))
+                } else {
+                    self.compute_bite_target()
+                };
+                self.pending_sound = Some(SoundCue::PawTap);
+                self.state = SharkState::Bite {
+                    timer: 0.0,
+                    duration: d,
+                    side: ns,
+                    start_pos: sp,
+                    bite_pos: bp,
+                    style,
+                };
+            } else {
+                self.state = SharkState::Idle;
+            }
+        }
+
+        // Cursor following, physical Dash & Bite trajectory, & fluid steering
         let reach = 56.0 * self.scale;
         let to_cursor = self.cursor.sub(self.pos);
         let dist_to_cursor = to_cursor.len();
-        let can_chase = !matches!(self.state, SharkState::DorsalCruise | SharkState::Loading);
+        let can_chase = !matches!(
+            self.state,
+            SharkState::DorsalCruise | SharkState::Loading | SharkState::Bite { .. }
+        );
 
-        if can_chase {
+        if let SharkState::Bite {
+            timer,
+            duration,
+            start_pos,
+            bite_pos,
+            ..
+        } = self.state
+        {
+            // 4-beat physical Dash & Bite straight onto the cursor!
+            let u = (timer / duration).clamp(0.0, 1.0);
+            let dash_vec = bite_pos.sub(start_pos);
+            let dash_dir = if dash_vec.len() > 1.0 {
+                dash_vec.normalized()
+            } else {
+                Vec2::new(self.yaw.cos(), self.yaw.sin())
+            };
+            let windup_pos = start_pos.sub(dash_dir.scale(8.5 * self.scale));
+            let return_pos = self.cursor.sub(dash_dir.scale(reach * 0.94));
+            let desired_pos = if u < 0.16 {
+                // Beat 1: Quick spring coil windup
+                start_pos.lerp(windup_pos, smoothstep(0.0, 0.16, u))
+            } else if u < 0.46 {
+                // Beat 2: High-speed hydro-dash straight onto cursor!
+                let t = ((u - 0.16) / 0.30).clamp(0.0, 1.0);
+                let ease = 1.0 - (1.0 - t).powi(3);
+                windup_pos.lerp(bite_pos, ease)
+            } else if u < 0.66 {
+                // Beat 3: Snappy CHOMP crunch right on the cursor!
+                let t = ((u - 0.46) / 0.20).clamp(0.0, 1.0);
+                let kick = (t * PI).sin() * 4.2 * self.scale;
+                bite_pos.add(dash_dir.scale(kick))
+            } else {
+                // Beat 4: Satisfied glide-back to normal cruising reach
+                let t = smoothstep(0.66, 1.0, u);
+                bite_pos.lerp(return_pos, t)
+            };
+            let prev_pos = self.pos;
+            self.pos = self.pos.lerp(desired_pos, exp_alpha(28.0, dt));
+            self.vel = self.pos.sub(prev_pos).scale(1.0 / dt.max(0.008));
+
+            let aim_vec = self.cursor.sub(self.pos);
+            if aim_vec.len() > 6.0 && u < 0.68 {
+                let desired_yaw = aim_vec.y.atan2(aim_vec.x);
+                damp_angle(&mut self.yaw, &mut self.yaw_vel, desired_yaw, 20.0, dt);
+            } else {
+                self.yaw_vel *= (-10.0 * dt).exp();
+            }
+        } else if can_chase {
             let lead = self.cursor.add(self.cursor_vel.scale(0.055));
             let to_lead = lead.sub(self.pos);
             let dist = to_lead.len();
@@ -414,8 +534,8 @@ impl SharkController {
         };
         self.loading_blend = lerp(self.loading_blend, target_loading, exp_alpha(6.0, dt));
 
-        // Movement-triggered water ripples during DorsalCruise:
-        // Ripples spawn ONLY when the cruising dorsal fin actually moves across the water surface!
+        // Movement-triggered boat-wake bow splashes during DorsalCruise:
+        // Wake foam plumes spawn ONLY as the cruising dorsal fin slices forward across the water surface!
         for r in &mut self.ripples {
             r.age += dt;
         }
@@ -427,18 +547,24 @@ impl SharkController {
                 self.cruise_angle.cos() * orbit_r,
                 self.cruise_angle.sin() * orbit_r,
             );
+            let tangent_dir = Vec2::new(-self.cruise_angle.sin(), self.cruise_angle.cos()).normalized();
             let should_spawn = match self.last_ripple_xz {
                 None => true,
-                Some(prev) => cur_xz.sub(prev).len() >= 8.5,
+                Some(prev) => cur_xz.sub(prev).len() >= 4.2,
             };
             if should_spawn {
-                if self.ripples.len() >= 10 {
+                if self.ripples.len() >= 18 {
                     self.ripples.remove(0);
                 }
+                let dir_xz = match self.last_ripple_xz {
+                    Some(prev) if cur_xz.sub(prev).len() > 0.5 => cur_xz.sub(prev).normalized(),
+                    _ => tangent_dir,
+                };
                 self.ripples.push(WaterRipple {
                     orbit_xz: cur_xz,
+                    dir_xz,
                     age: 0.0,
-                    duration: 1.35,
+                    duration: 1.15,
                 });
                 self.last_ripple_xz = Some(cur_xz);
             }
@@ -490,15 +616,19 @@ impl SharkController {
         let mut total_yaw = self.yaw;
         let mut total_pitch = self.pitch;
         let mut total_roll = self.bank_roll;
+        let mut roll_twist = 0.0_f32;
         let mut lunge_x = 0.0_f32;
         let mut jump_y = 0.0_f32;
         let mut mouth_open = 0.0_f32;
+        let mut bite_style: Option<BiteStyle> = None;
+        let mut breach_scale = 1.0_f32;
         let mut blush = 0.0_f32;
         let mut bite_spark_alpha = 0.0_f32;
         let mut fx_roll_splash = 0.0_f32;
         let mut fx_roll_dir = 1.0_f32;
         let mut fx_volume_bubble = None;
         let mut extra_wave_boost = 0.0_f32;
+        let mut submerge = submerge;
 
         let mut eye_mode = if submerge > 0.85 {
             SharkEyeMode::Sleep
@@ -513,49 +643,102 @@ impl SharkController {
                 timer,
                 duration,
                 side,
+                style,
+                ..
             } => {
+                bite_style = Some(style);
                 let u = (timer / duration).clamp(0.0, 1.0);
-                // 3-beat playful bite: quick windup -> wide-open lunge -> chomp snap -> smooth relax
-                let windup = if u < 0.20 {
-                    smoothstep(0.0, 0.20, u)
-                } else if u < 0.34 {
-                    1.0 - smoothstep(0.20, 0.34, u)
-                } else {
-                    0.0
-                };
-                let lunge = if u < 0.16 {
-                    0.0
-                } else if u < 0.42 {
-                    smoothstep(0.16, 0.42, u)
-                } else {
-                    1.0 - smoothstep(0.42, 0.92, u)
-                };
-                // Open wide during lunge (u = 0.16..0.68), snap cleanly at u = 0.68..0.88
-                mouth_open = if u < 0.12 {
-                    smoothstep(0.0, 0.12, u) * 0.55
-                } else if u < 0.32 {
-                    lerp(0.55, 1.0, smoothstep(0.12, 0.32, u))
-                } else if u < 0.62 {
-                    1.0 - 0.10 * ((u - 0.32) / 0.30 * PI).sin()
-                } else {
-                    (1.0 - smoothstep(0.62, 0.88, u)).max(0.0)
-                };
-                lunge_x = -windup * 3.8 + lunge * 10.5;
-                jump_y = lunge * 2.8;
                 let side_tilt = match side {
-                    PawSide::Left => -0.14,
-                    PawSide::Right => 0.14,
-                    PawSide::Both => 0.0,
+                    PawSide::Left => -0.24,
+                    PawSide::Right => 0.24,
+                    PawSide::Both => -0.16,
                 };
-                total_roll += side_tilt * lunge;
-                total_pitch += windup * 0.12 - lunge * 0.08;
-                extra_wave_boost = 0.45 * lunge;
-                blush = 0.65 * mouth_open;
-                if u > 0.24 && u < 0.78 {
-                    bite_spark_alpha = ((u - 0.24) / 0.54 * PI).sin();
-                }
-                if u > 0.20 && u < 0.72 {
-                    eye_mode = SharkEyeMode::Happy;
+                match style {
+                    BiteStyle::UpwardLunge => {
+                        // Plan A (75%): 3-stage upward-pitched breach lunge seamlessly from current swim pose!
+                        // 0.00..0.18 coil dip -> 0.18..0.48 upward breach + wide gaping maw -> 0.48..0.58 CHOMP SNAP -> glide back
+                        let windup = if u < 0.18 {
+                            smoothstep(0.0, 0.18, u)
+                        } else if u < 0.28 {
+                            1.0 - smoothstep(0.18, 0.28, u)
+                        } else {
+                            0.0
+                        };
+                        let lunge_env = if u < 0.14 {
+                            0.0
+                        } else if u < 0.48 {
+                            smoothstep(0.14, 0.48, u)
+                        } else {
+                            1.0 - smoothstep(0.48, 0.90, u)
+                        };
+                        mouth_open = if u < 0.14 {
+                            smoothstep(0.0, 0.14, u) * 0.40
+                        } else if u < 0.48 {
+                            lerp(0.40, 1.0, smoothstep(0.14, 0.36, u))
+                        } else if u < 0.57 {
+                            lerp(1.0, 0.0, smoothstep(0.48, 0.57, u))
+                        } else {
+                            0.0
+                        };
+                        lunge_x = -windup * 3.4 + lunge_env * 6.8;
+                        jump_y = -windup * 2.5 + lunge_env * 9.5;
+                        breach_scale = 1.0 + lunge_env * 0.16;
+                        total_roll += side_tilt * lunge_env;
+                        // Pitch sharply UPWARD (~42 deg) so underbelly & gaping arched maw face the cursor!
+                        total_pitch += -windup * 0.12 + lunge_env * 0.74;
+                        extra_wave_boost = 0.85 * lunge_env + 0.40 * windup;
+                        blush = 0.65 * smoothstep(0.48, 0.60, u) * (1.0 - smoothstep(0.86, 1.0, u));
+                        if u > 0.47 && u < 0.80 {
+                            bite_spark_alpha = ((u - 0.47) / 0.33 * PI).sin();
+                        }
+                        if u > 0.52 && u < 0.92 {
+                            eye_mode = SharkEyeMode::Happy;
+                        }
+                    }
+                    BiteStyle::JawsBreach => {
+                        // Plan B (25%): Iconic *Jaws*-poster vertical breach rising from underneath the cursor!
+                        // 0.00..0.22 dive under cursor -> 0.22..0.56 vertical upward breach facing camera -> 0.56..0.65 CHOMP SNAP -> splash back
+                        let dive = if u < 0.16 {
+                            smoothstep(0.0, 0.16, u)
+                        } else if u < 0.30 {
+                            1.0 - smoothstep(0.16, 0.30, u)
+                        } else {
+                            0.0
+                        };
+                        let breach = if u < 0.20 {
+                            0.0
+                        } else if u < 0.56 {
+                            smoothstep(0.20, 0.56, u)
+                        } else {
+                            1.0 - smoothstep(0.56, 0.94, u)
+                        };
+                        submerge = submerge.max(dive * 0.92);
+                        // Rotate smoothly to face the camera (+PI/2) during the vertical breach!
+                        let cam_yaw_diff = wrap_angle(PI * 0.5 - total_yaw);
+                        total_yaw = wrap_angle(total_yaw + cam_yaw_diff * breach * 0.88);
+                        total_roll += side_tilt * 0.85 * breach;
+                        // Steep ~62 deg upward pitch revealing the full *Jaws* gaping maw & double-row teeth!
+                        total_pitch += -dive * 0.35 + breach * 1.08;
+                        jump_y = -dive * 6.0 + breach * 12.5;
+                        breach_scale = 1.0 + breach * 0.30;
+                        mouth_open = if u < 0.22 {
+                            0.0
+                        } else if u < 0.55 {
+                            smoothstep(0.22, 0.42, u)
+                        } else if u < 0.64 {
+                            lerp(1.0, 0.0, smoothstep(0.55, 0.64, u))
+                        } else {
+                            0.0
+                        };
+                        extra_wave_boost = 0.95 * breach + 0.50 * dive;
+                        fx_roll_splash = (breach * 0.85).clamp(0.0, 0.85);
+                        if u > 0.54 && u < 0.86 {
+                            bite_spark_alpha = ((u - 0.54) / 0.32 * PI).sin();
+                        }
+                        if u > 0.60 && u < 0.94 {
+                            eye_mode = SharkEyeMode::Happy;
+                        }
+                    }
                 }
             }
             SharkState::BarrelRoll {
@@ -563,20 +746,25 @@ impl SharkController {
                 target_turns,
                 speed,
             } => {
-                // Smooth 360° longitudinal roll around local X axis
+                // Smooth 360° head-first progressive corkscrew barrel roll!
+                // Head leads the spin while mid-body & tail follow with smooth organic phase lag!
                 total_roll = wrap_angle(turns * TAU);
                 let frac = (turns - turns.floor()).abs();
                 let roll_env = (frac * PI).sin();
-                jump_y = roll_env * 5.2 + 2.0;
-                extra_wave_boost = 0.45;
-                fx_roll_splash = (0.35 + 0.65 * roll_env).min(1.0);
+                let rem = (target_turns - turns).abs();
+                let twist_fade = smoothstep(0.0, 0.22, rem).min(1.0);
                 fx_roll_dir = if speed >= 0.0 || target_turns >= turns {
                     1.0
                 } else {
                     -1.0
                 };
+                // Up to ~68° head-to-tail twist mid-roll, smoothly relaxing to 0° at roll start & completion!
+                roll_twist = (0.55 + 0.65 * roll_env) * twist_fade * fx_roll_dir;
+                jump_y = roll_env * 5.2 + 2.0;
+                extra_wave_boost = 0.45;
+                fx_roll_splash = (0.35 + 0.65 * roll_env).min(1.0);
                 blush = 0.55;
-                if (target_turns - turns).abs() > 0.12 {
+                if rem > 0.12 {
                     eye_mode = SharkEyeMode::Happy;
                 }
             }
@@ -620,7 +808,8 @@ impl SharkController {
         // the iconic dorsal fin and upper caudal fin tip slice cleanly above the concentric water ripples!
         total_pitch -= submerge * 0.11;
         let hover_bob = (t * 2.5).sin() * 1.15 * (1.0 - submerge * 0.65);
-        let base_y = lerp(18.2, 3.8, submerge) + hover_bob + jump_y;
+        let float_y = if self.variant == SharkVariant::Classic { 21.8 } else { 18.2 };
+        let base_y = lerp(float_y, 3.8, submerge) + hover_bob + jump_y;
         let water_y = 16.9_f32;
 
         // S-wave lateral swimming displacement along the 8 spine nodes
@@ -648,18 +837,26 @@ impl SharkController {
             local_spine[i] = Vec3::new(x_comp, y_comp, z_lat);
         }
 
-        // Helper to transform a local shark point into world 3D space
-        let to_world = |p: Vec3| -> Vec3 {
+        // Per-node progressive roll (head i=0 leads, tail i=7 lags cleanly during BarrelRoll!)
+        let mut spine_rolls = [total_roll; 8];
+        for i in 0..8 {
+            let frac = i as f32 / 7.0;
+            spine_rolls[i] = wrap_angle(total_roll - roll_twist * frac.powf(1.15));
+        }
+
+        // Helper to transform a local shark point into world 3D space at a given longitudinal roll angle
+        let to_world_roll = |p: Vec3, node_roll: f32| -> Vec3 {
             let r = p
-                .rotate_x(total_roll)
+                .rotate_x(node_roll)
                 .rotate_z(total_pitch)
                 .rotate_y(total_yaw);
             Vec3::new(r.x + orbit_x, r.y + base_y, r.z + orbit_z)
         };
+        let to_world = |p: Vec3| -> Vec3 { to_world_roll(p, spine_rolls[0]) };
 
         let mut spine = [Vec3::default(); 8];
         for i in 0..8 {
-            spine[i] = to_world(local_spine[i]);
+            spine[i] = to_world_roll(local_spine[i], spine_rolls[i]);
         }
 
         // Subtle head yaw deflection from snout S-wave (compute early so cephalofoil/snout follow head sway)
@@ -683,15 +880,15 @@ impl SharkController {
 
         match self.variant {
             SharkVariant::Hammerhead => {
-                // Iconic T-shaped cephalofoil protruding smoothly left & right from the front of the head
+                // Cute rounded cartoon T-shaped cephalofoil (Images #5 & #7) protruding cleanly left & right!
                 let h_local = [
-                    head_offset(-1.4, 0.2, -18.8), // left outer hammer tip (eye perch)
-                    head_offset(1.2, 0.3, -9.8),   // left mid bar
-                    head_offset(2.2, 0.3, 0.0),    // front scalloped bridge
-                    head_offset(1.2, 0.3, 9.8),    // right mid bar
-                    head_offset(-1.4, 0.2, 18.8),  // right outer hammer tip (eye perch)
+                    head_offset(-1.6, 0.3, -20.2), // left rounded hammer tip (eye perch)
+                    head_offset(1.5, 0.4, -10.6),  // left mid bar
+                    head_offset(2.6, 0.4, 0.0),    // front smooth scalloped bridge
+                    head_offset(1.5, 0.4, 10.6),   // right mid bar
+                    head_offset(-1.6, 0.3, 20.2),  // right rounded hammer tip (eye perch)
                 ];
-                let h_radii = [4.75, 4.10, 4.35, 4.10, 4.75];
+                let h_radii = [5.25, 4.45, 4.70, 4.45, 5.25];
                 let mut h_world = [Vec3::default(); 5];
                 for i in 0..5 {
                     h_world[i] = to_world(h_local[i]);
@@ -704,7 +901,6 @@ impl SharkController {
                         rb: h_radii[i + 1],
                     });
                 }
-                // Bridge center smoothly back into snout root `spine[0]`
                 head_caps.push(SharkCap {
                     a: spine[0],
                     ra: spine_r[0],
@@ -714,31 +910,108 @@ impl SharkController {
                 hammer = Some((h_world, h_radii));
             }
             SharkVariant::WhaleShark => {
-                // Gently flattened wide rectangular-cute snout corners
-                let corner_l = to_world(head_offset(-0.6, -0.3, -6.2));
-                let corner_r = to_world(head_offset(-0.6, -0.3, 6.2));
-                let cheek_l = to_world(Vec3::new(s1.x + 1.0, s1.y - 0.1, s1.z - 5.2));
-                let cheek_r = to_world(Vec3::new(s1.x + 1.0, s1.y - 0.1, s1.z + 5.2));
+                // Iconic wide, blunt, flat-squared broad rectangular Whale Shark snout/head (Image #9!)
+                let corner_l = to_world(head_offset(0.6, -0.2, -10.6));
+                let corner_r = to_world(head_offset(0.6, -0.2, 10.6));
+                let brow_l = to_world(head_offset(-3.0, 0.6, -10.2));
+                let brow_r = to_world(head_offset(-3.0, 0.6, 10.2));
+                let cheek_l = to_world(Vec3::new(s1.x + 1.2, s1.y - 0.1, s1.z - 8.8));
+                let cheek_r = to_world(Vec3::new(s1.x + 1.2, s1.y - 0.1, s1.z + 8.8));
+                // Broad flat rectangular front mouth bar
                 head_caps.push(SharkCap {
                     a: corner_l,
-                    ra: 4.85,
+                    ra: 5.5,
                     b: corner_r,
-                    rb: 4.85,
+                    rb: 5.5,
                 });
+                // Squared-off left & right head cheeks flowing smoothly into the wide gill torso
                 head_caps.push(SharkCap {
                     a: corner_l,
-                    ra: 4.75,
-                    b: cheek_l,
-                    rb: 7.4,
+                    ra: 5.4,
+                    b: brow_l,
+                    rb: 6.4,
                 });
                 head_caps.push(SharkCap {
                     a: corner_r,
-                    ra: 4.75,
+                    ra: 5.4,
+                    b: brow_r,
+                    rb: 6.4,
+                });
+                head_caps.push(SharkCap {
+                    a: brow_l,
+                    ra: 6.4,
+                    b: cheek_l,
+                    rb: 8.6,
+                });
+                head_caps.push(SharkCap {
+                    a: brow_r,
+                    ra: 6.4,
                     b: cheek_r,
-                    rb: 7.4,
+                    rb: 8.6,
                 });
             }
-            SharkVariant::Classic | SharkVariant::Orca => {}
+            SharkVariant::Classic => {
+                // Bottom-left Great White silhouette anatomy:
+                // 1. Taut, gently sloping dorsal brow sweeping cleanly from shoulder to conical snout tip
+                let brow_back = to_world_roll(
+                    Vec3::new(local_spine[2].x + 0.8, local_spine[2].y + 5.0, local_spine[2].z),
+                    spine_rolls[2],
+                );
+                let brow_tip = to_world(head_offset(-0.4, 0.35, 0.0));
+                head_caps.push(SharkCap {
+                    a: brow_back,
+                    ra: 6.2,
+                    b: brow_tip,
+                    rb: 1.25,
+                });
+                // 2. Full rounded lower jaw & throat tucked smoothly behind overhanging snout (tracks S-wave cleanly in 3/4 front!)
+                let jaw_back = to_world_roll(
+                    Vec3::new(local_spine[2].x + 0.5, local_spine[2].y - 4.6, local_spine[2].z),
+                    spine_rolls[2],
+                );
+                let jaw_front = to_world(Vec3::new(s1.x + 1.4, s1.y - 2.2, lerp(s1.z, s0.z, 0.60)));
+                head_caps.push(SharkCap {
+                    a: jaw_back,
+                    ra: 7.8,
+                    b: jaw_front,
+                    rb: 3.55,
+                });
+                // 3. Vertically-deep elliptical ventral belly keel (`spine[1..=4]`) so side/3/4 profile has the
+                //    heavy convex Great White belly while front/top views stay sleek & streamlined!
+                let b2 = to_world_roll(
+                    Vec3::new(local_spine[2].x, local_spine[2].y - 4.8, local_spine[2].z),
+                    spine_rolls[2],
+                );
+                let b3 = to_world_roll(
+                    Vec3::new(local_spine[3].x - 0.8, local_spine[3].y - 4.6, local_spine[3].z),
+                    spine_rolls[3],
+                );
+                let b4 = to_world_roll(
+                    Vec3::new(local_spine[4].x - 0.8, local_spine[4].y - 2.4, local_spine[4].z),
+                    spine_rolls[4],
+                );
+                head_caps.push(SharkCap { a: b2, ra: 8.2, b: b3, rb: 8.0 });
+                head_caps.push(SharkCap { a: b3, ra: 7.8, b: b4, rb: 4.6 });
+            }
+            SharkVariant::Orca => {
+                // Sculpted bold rounded jet-black Orca melon dome + smooth blunt chin (no dolphin beak!)
+                let melon_back = to_world(Vec3::new(s1.x - 4.8, s1.y + 2.6, s1.z));
+                let melon_front = to_world(head_offset(-1.8, 2.4, 0.0));
+                head_caps.push(SharkCap {
+                    a: melon_back,
+                    ra: 9.0,
+                    b: melon_front,
+                    rb: 6.0,
+                });
+                let chin_back = to_world(Vec3::new(s1.x - 4.5, s1.y - 2.8, s1.z));
+                let chin_front = to_world(head_offset(1.0, -2.0, 0.0));
+                head_caps.push(SharkCap {
+                    a: chin_back,
+                    ra: 8.2,
+                    b: chin_front,
+                    rb: 4.1,
+                });
+            }
         }
 
         // Subtle articulated lower jaw capsule when biting wide open so teeth & pink interior never clip!
@@ -779,15 +1052,15 @@ impl SharkController {
                 [5.1, 4.1, 2.2, 3.1, 4.5],
             ),
             SharkVariant::Hammerhead => (
-                // Tall, sleekly swept hammerhead dorsal fin
+                // Tall, sleek sickle hammerhead dorsal fin (Images #5 & #6)
                 [
-                    Vec3::new(s3.x + 6.6, s3.y + 9.2, s3.z),
-                    Vec3::new(s3.x + 1.2, s3.y + 19.4, s3.z + dorsal_sway * 0.55),
-                    Vec3::new(s3.x - 5.6, s3.y + 27.0, s3.z + dorsal_sway),
-                    Vec3::new(s3.x - 2.8, s3.y + 16.8, s3.z + dorsal_sway * 0.50),
+                    Vec3::new(s3.x + 6.8, s3.y + 9.2, s3.z),
+                    Vec3::new(s3.x + 1.4, s3.y + 20.6, s3.z + dorsal_sway * 0.55),
+                    Vec3::new(s3.x - 6.0, s3.y + 29.2, s3.z + dorsal_sway),
+                    Vec3::new(s3.x - 2.6, s3.y + 17.6, s3.z + dorsal_sway * 0.50),
                     Vec3::new(s3.x - 4.8, s3.y + 9.0, s3.z),
                 ],
-                [4.6, 3.6, 1.9, 2.7, 4.0],
+                [4.6, 3.6, 1.75, 2.6, 4.0],
             ),
             SharkVariant::WhaleShark => (
                 // Slightly broader, gentler rounded whale-shark dorsal fin
@@ -800,20 +1073,25 @@ impl SharkController {
                 ],
                 [5.0, 4.1, 2.4, 3.1, 4.5],
             ),
-            SharkVariant::Classic => (
-                [
-                    Vec3::new(s3.x + 6.8, s3.y + 9.4, s3.z),
-                    Vec3::new(s3.x + 1.4, s3.y + 18.0, s3.z + dorsal_sway * 0.55),
-                    Vec3::new(s3.x - 5.8, s3.y + 24.6, s3.z + dorsal_sway),
-                    Vec3::new(s3.x - 3.0, s3.y + 16.0, s3.z + dorsal_sway * 0.50),
-                    Vec3::new(s3.x - 5.2, s3.y + 9.2, s3.z),
-                ],
-                [4.8, 3.8, 2.0, 2.8, 4.2],
-            ),
+            SharkVariant::Classic => {
+                // Broad, proud Great White triangular dorsal fin rooted over the deepest mid-chest (`s2..s3`),
+                // straighter leading edge, slightly rounded apex, and crisp concave trailing scoop!
+                let sd = local_spine[2].lerp(local_spine[3], 0.68);
+                (
+                    [
+                        Vec3::new(sd.x + 11.2, sd.y + 9.8, sd.z),
+                        Vec3::new(sd.x + 2.2, sd.y + 22.8, sd.z + dorsal_sway * 0.55),
+                        Vec3::new(sd.x - 6.6, sd.y + 33.4, sd.z + dorsal_sway),
+                        Vec3::new(sd.x - 4.2, sd.y + 17.6, sd.z + dorsal_sway * 0.50),
+                        Vec3::new(sd.x - 9.4, sd.y + 9.2, sd.z),
+                    ],
+                    [5.4, 4.1, 2.0, 2.9, 4.4],
+                )
+            }
         };
         let mut dorsal = [Vec3::default(); 5];
         for i in 0..5 {
-            dorsal[i] = to_world(dorsal_local[i]);
+            dorsal[i] = to_world_roll(dorsal_local[i], spine_rolls[3]);
         }
 
         // Swept pectoral fins rooted at spine[2], automatically banking when turning
@@ -823,20 +1101,34 @@ impl SharkController {
 
         let (pec_span, pec_radii) = match self.variant {
             SharkVariant::Orca => (21.6_f32, [4.8, 4.5, 3.1, 3.8]), // iconic rounded Orca paddle flippers
-            SharkVariant::WhaleShark => (24.4_f32, [4.6, 3.8, 2.3, 3.6]),
+            SharkVariant::WhaleShark => (29.2_f32, [5.2, 4.3, 2.4, 4.1]), // wide sweeping Whale Shark wing fins (Image #9!)
+            SharkVariant::Classic => (24.5_f32, [5.0, 4.0, 1.85, 3.8]), // steep downward Great White twin-V pectoral blades!
             _ => (23.6_f32, [4.2, 3.3, 1.85, 3.2]),
         };
 
         let build_pec = |side: f32| -> [Vec3; 4] {
-            let tip_y = -7.8 + side * bank_tilt + paddle * side * 0.7;
-            let mid_y = -6.0 + side * bank_tilt * 0.55 + paddle * side * 0.35;
             let sweep_x = -self.speed_norm * 2.2;
-            [
-                to_world(Vec3::new(s2.x + 2.2, s2.y - 3.8, s2.z + side * 9.0)),
-                to_world(Vec3::new(s2.x - 4.4 + sweep_x * 0.5, s2.y + mid_y, s2.z + side * (pec_span * 0.73))),
-                to_world(Vec3::new(s2.x - 11.0 + sweep_x, s2.y + tip_y, s2.z + side * pec_span)),
-                to_world(Vec3::new(s2.x - 6.2, s2.y - 4.4, s2.z + side * 8.6)),
-            ]
+            let r2 = spine_rolls[2];
+            if self.variant == SharkVariant::Classic {
+                // Steep downward-angled Great White pectoral wings (70–80° drop) forming the iconic twin-V under the chest!
+                let tip_y = -24.4 + side * bank_tilt + paddle * side * 0.75;
+                let mid_y = -15.4 + side * bank_tilt * 0.55 + paddle * side * 0.35;
+                [
+                    to_world_roll(Vec3::new(s2.x + 5.8, s2.y - 7.6, s2.z + side * 7.8), r2),
+                    to_world_roll(Vec3::new(s2.x - 1.2 + sweep_x * 0.4, s2.y + mid_y, s2.z + side * (pec_span * 0.64)), r2),
+                    to_world_roll(Vec3::new(s2.x - 8.2 + sweep_x, s2.y + tip_y, s2.z + side * pec_span), r2),
+                    to_world_roll(Vec3::new(s2.x - 6.2, s2.y - 8.0, s2.z + side * 7.4), r2),
+                ]
+            } else {
+                let tip_y = -7.8 + side * bank_tilt + paddle * side * 0.7;
+                let mid_y = -6.0 + side * bank_tilt * 0.55 + paddle * side * 0.35;
+                [
+                    to_world_roll(Vec3::new(s2.x + 2.2, s2.y - 3.8, s2.z + side * 9.0), r2),
+                    to_world_roll(Vec3::new(s2.x - 4.4 + sweep_x * 0.5, s2.y + mid_y, s2.z + side * (pec_span * 0.73)), r2),
+                    to_world_roll(Vec3::new(s2.x - 11.4 + sweep_x, s2.y + tip_y, s2.z + side * pec_span), r2),
+                    to_world_roll(Vec3::new(s2.x - 6.2, s2.y - 4.4, s2.z + side * 8.6), r2),
+                ]
+            }
         };
         let pec_l = build_pec(-1.0);
         let pec_r = build_pec(1.0);
@@ -844,15 +1136,23 @@ impl SharkController {
         // Small cute pelvic fins rooted at spine[5] (Orcas lack pelvic fins, keep minimal ventral taper)
         let s5 = local_spine[5];
         let build_pelvic = |side: f32| -> [Vec3; 2] {
+            let r5 = spine_rolls[5];
             if self.variant == SharkVariant::Orca {
                 [
-                    to_world(Vec3::new(s5.x, s5.y - 1.5, s5.z + side * 2.2)),
-                    to_world(Vec3::new(s5.x - 1.6, s5.y - 2.0, s5.z + side * 3.2)),
+                    to_world_roll(Vec3::new(s5.x, s5.y - 1.5, s5.z + side * 2.2), r5),
+                    to_world_roll(Vec3::new(s5.x - 1.6, s5.y - 2.0, s5.z + side * 3.2), r5),
+                ]
+            } else if self.variant == SharkVariant::Classic {
+                // Compact sleek pelvic fins tucked cleanly under the rear belly between pectorals & anal fin
+                let sp = local_spine[4].lerp(s5, 0.30);
+                [
+                    to_world_roll(Vec3::new(sp.x + 1.0, sp.y - 5.2, sp.z + side * 3.4), r5),
+                    to_world_roll(Vec3::new(sp.x - 5.2, sp.y - 10.0 + side * bank_tilt * 0.25, sp.z + side * 7.6), r5),
                 ]
             } else {
                 [
-                    to_world(Vec3::new(s5.x + 1.0, s5.y - 3.0, s5.z + side * 4.2)),
-                    to_world(Vec3::new(s5.x - 4.8, s5.y - 5.2 + side * bank_tilt * 0.25, s5.z + side * 9.0)),
+                    to_world_roll(Vec3::new(s5.x + 1.0, s5.y - 3.0, s5.z + side * 4.2), r5),
+                    to_world_roll(Vec3::new(s5.x - 4.8, s5.y - 5.2 + side * bank_tilt * 0.25, s5.z + side * 9.0), r5),
                 ]
             }
         };
@@ -860,36 +1160,77 @@ impl SharkController {
         let pelvic_r = build_pelvic(1.0);
         let pelvic_radii = if self.variant == SharkVariant::Orca {
             [1.6, 1.0]
+        } else if self.variant == SharkVariant::Classic {
+            [2.1, 1.05]
         } else {
             [2.4, 1.35]
         };
 
-        // Asymmetric lunate crescent caudal fin rooted at spine[7] (upper lobe noticeably longer!)
+        // Asymmetric lunate crescent caudal fin rooted at spine[7]
+        // Hammerhead features the iconic ULTRA-LONG sweeping upper caudal tail lobe (Image #6)!
         let s6 = local_spine[6];
         let s7 = local_spine[7];
-        // Tail fin lags slightly behind peduncle lateral slope for authentic fluid hydrofoil whip
         let tail_slope_z = (s7.z - s6.z).clamp(-8.0, 8.0);
         let tail_whip = tail_slope_z * 1.45 + (self.swim_phase - 5.1).sin() * (1.8 + self.speed_norm * 2.5);
 
-        let (lower_x, lower_y) = if self.variant == SharkVariant::Orca {
-            (-11.4_f32, -11.8_f32) // fuller graceful orca tail lobe
+        let (upper_mid_x, upper_mid_y, upper_tip_x, upper_tip_y, lower_x, lower_y, caudal_radii) =
+            match self.variant {
+                SharkVariant::Hammerhead => (
+                    -8.8_f32,
+                    12.0_f32,
+                    -24.2_f32,
+                    25.6_f32, // dramatic sweeping Hammerhead heterocercal whip tail
+                    -7.8_f32,
+                    -8.2_f32,
+                    [2.6, 2.8, 1.15, 2.2, 1.15, 1.9],
+                ),
+                SharkVariant::WhaleShark => (
+                    -8.2_f32,
+                    11.0_f32,
+                    -21.8_f32,
+                    23.6_f32, // pronounced oceanic heterocercal upper caudal lobe
+                    -9.4_f32,
+                    -10.2_f32,
+                    [2.6, 2.9, 1.25, 2.4, 1.25, 2.0],
+                ),
+                SharkVariant::Orca => (
+                    -5.8_f32,
+                    7.4_f32,
+                    -15.4_f32,
+                    16.8_f32,
+                    -12.2_f32,
+                    -12.6_f32,
+                    [2.8, 3.1, 1.45, 2.5, 1.40, 2.1],
+                ),
+                SharkVariant::Classic => (
+                    -9.4_f32,
+                    13.6_f32,
+                    -25.2_f32,
+                    26.8_f32, // bold broad Great White upper lunate lobe (bottom-left silhouette!)
+                    -16.8_f32,
+                    -22.2_f32, // deep symmetrical-crescent lower lobe reaching near pectoral depth!
+                    [3.2, 3.6, 1.35, 3.2, 1.35, 2.4],
+                ),
+            };
+
+        let (lower_mid_x, lower_mid_y, notch_x) = if self.variant == SharkVariant::Classic {
+            (-6.2_f32, -9.6_f32, -7.0_f32)
         } else {
-            (-9.0_f32, -9.2_f32)
+            (-4.2_f32, -4.6_f32, -5.4_f32)
         };
 
         let caudal_local = [
             s7,
-            Vec3::new(s7.x - 5.4, s7.y + 6.8, s7.z + tail_whip * 0.45),
-            Vec3::new(s7.x - 14.2, s7.y + 15.6, s7.z + tail_whip),
-            Vec3::new(s7.x - 4.2, s7.y - 4.6, s7.z + tail_whip * 0.40),
+            Vec3::new(s7.x + upper_mid_x, s7.y + upper_mid_y, s7.z + tail_whip * 0.48),
+            Vec3::new(s7.x + upper_tip_x, s7.y + upper_tip_y, s7.z + tail_whip * 1.15),
+            Vec3::new(s7.x + lower_mid_x, s7.y + lower_mid_y, s7.z + tail_whip * 0.40),
             Vec3::new(s7.x + lower_x, s7.y + lower_y, s7.z + tail_whip * 0.82),
-            Vec3::new(s7.x - 5.4, s7.y + 0.9, s7.z + tail_whip * 0.36),
+            Vec3::new(s7.x + notch_x, s7.y + 0.6, s7.z + tail_whip * 0.36),
         ];
         let mut caudal = [Vec3::default(); 6];
         for i in 0..6 {
-            caudal[i] = to_world(caudal_local[i]);
+            caudal[i] = to_world_roll(caudal_local[i], spine_rolls[7]);
         }
-        let caudal_radii = [2.9, 3.2, 1.55, 2.5, 1.45, 2.2];
 
         // Eye look direction toward cursor
         let to_cur = self.cursor.sub(self.pos);
@@ -923,9 +1264,10 @@ impl SharkController {
             .iter()
             .map(|r| {
                 let progress = (r.age / r.duration).clamp(0.0, 1.0);
-                let fade = (progress / 0.16).min(1.0) * (1.0 - progress).powf(1.25);
+                let fade = (progress / 0.14).min(1.0) * (1.0 - progress).powf(1.2);
                 SharkRipple {
                     world_xz: r.orbit_xz,
+                    dir_xz: r.dir_xz,
                     progress,
                     alpha: fade * (0.35 + 0.65 * submerge),
                 }
@@ -952,11 +1294,14 @@ impl SharkController {
             yaw: total_yaw,
             pitch: total_pitch,
             roll: total_roll,
+            spine_rolls,
             head_yaw,
             head_pitch: total_pitch,
             eye_mode,
             eye_look,
             mouth_open,
+            bite_style,
+            breach_scale,
             blush,
             submerge,
             water_y,

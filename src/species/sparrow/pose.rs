@@ -77,9 +77,22 @@ impl SparrowController {
         // Loading subtle curious perch bob
         let load_bob = ((self.time * 5.2).sin().max(0.0)) * 4.5 * load_b;
 
-        // Rapid wing-flap low glide hover oscillation
-        let flap_wave = (self.flap_phase * 2.0 * PI).sin();
-        let flap_hover_bob = -flap_wave * 2.4 * flap_b;
+        // Asymmetric avian wingbeat phase: crisp 42% power downstroke + 58% tucked recovery upstroke!
+        // Remaps uniform `flap_phase` (0..1) into an organic smooth phase `wing_theta` (0..2*PI)
+        // where downstroke sweeps from +PI/2 -> -PI/2 rapidly and upstroke recovers gracefully.
+        let p = self.flap_phase.rem_euclid(1.0);
+        let wing_theta = if p < 0.42 {
+            // Power downstroke: top (+PI/2) -> bottom (-PI/2)
+            let u = p / 0.42;
+            PI * 0.5 + u * PI
+        } else {
+            // Tucked upstroke recovery: bottom (3*PI/2) -> top (5*PI/2)
+            let u = (p - 0.42) / 0.58;
+            PI * 1.5 + u * PI
+        };
+        let flap_wave = wing_theta.sin();
+        // Downstroke aerodynamic lift lifts the round body softly on each beat!
+        let flap_hover_bob = -flap_wave * 2.8 * flap_b;
         let airborne_y = hop_y + (self.hover_height + flap_hover_bob).max(0.0) * flap_b + chirp_hop + load_bob;
 
         // Gentle breathing (deeper & slower in mochi puff-ball sleep!)
@@ -263,21 +276,42 @@ impl SparrowController {
             body_to_world(tip_l_outer.1),
         ];
 
-        // Short wings (folded nicely on sides when perched/sleeping; spread wide & beating rapidly in FlapGlide!)
+        // Natural figure-8 avian wings:
+        // - Full outstretched extension during power downstroke
+        // - ~28% elbow tuck-in during upstroke recovery to reduce air drag
+        // - 45° wrist/primary feather phase lag (`tip_angle`) so wingtips whip elastically instead of like a rigid board!
         let hop_flutter = if hop_b > 0.15 {
             hop_tuck * 0.24
         } else {
             0.0
         };
         let wing_spread = (flap_b + hop_flutter * 0.65).clamp(0.0, 1.0) * (1.0 - roll_tuck) * (1.0 - puff);
-        let flap_angle = if flap_b > 0.05 {
-            // Bold, unmistakable upstroke (+0.95 rad) and downstroke (-0.82 rad)!
-            flap_wave * 0.88 + 0.07
+        let upstroke_tuck = if flap_b > 0.05 {
+            // Smoothly tucks inward during upstroke (`wing_theta.cos() > 0` on recovery)
+            (wing_theta.cos().max(0.0)).powf(1.2) * 0.28 * flap_b
+        } else {
+            0.0
+        };
+        let elbow_angle = if flap_b > 0.05 {
+            wing_theta.sin() * 0.78 + 0.08
         } else if hop_flutter > 0.02 {
             (self.hop_phase * 4.0 * PI).sin() * 0.35 * hop_flutter
         } else {
             0.0
         };
+        let tip_angle = if flap_b > 0.05 {
+            // 45° (0.78 rad) elastic wrist follow-through lag!
+            (wing_theta - 0.78).sin() * 0.96 + 0.05
+        } else {
+            elbow_angle * 1.15
+        };
+        let stroke_sweep_x = if flap_b > 0.05 {
+            // Classic figure-8 forward reach at top of downstroke, backward push at bottom!
+            wing_theta.cos() * 4.2 * flap_b
+        } else {
+            0.0
+        };
+        let flap_angle = tip_angle;
 
         let build_wing = |side: f32| -> WingPose {
             // Sleek compact tucked wing sloping diagonally down-back along the upper-rear flank!
@@ -285,36 +319,40 @@ impl SparrowController {
             let fold_elbow = Vec3::new(-14.2, 4.8, side * lerp(20.6, 22.8, puff));
             let fold_tip = Vec3::new(-23.2, -1.6, side * lerp(15.2, 17.2, puff));
 
-            // Outstretched wing geometry rotated by flap_angle around the shoulder forward axis
-            let (sf, cf) = flap_angle.sin_cos();
-            let span_mid = 16.5_f32;
-            let span_tip = 33.5_f32;
+            // Outstretched articulated wing geometry with elbow/wrist phase lag & upstroke tuck-in!
+            let (se, ce) = elbow_angle.sin_cos();
+            let (st, ct) = tip_angle.sin_cos();
+            let ext = 1.0 - upstroke_tuck;
+            let span_mid = 16.5_f32 * ext;
+            let span_outer = 17.5_f32 * (1.0 - upstroke_tuck * 0.55);
             let spread_shoulder = Vec3::new(2.5, 4.0, side * 19.5);
             let spread_elbow = Vec3::new(
-                0.5,
-                5.0 + sf * span_mid,
-                side * (19.5 + cf * span_mid),
+                0.8 + stroke_sweep_x * 0.45,
+                5.0 + se * span_mid,
+                side * (19.5 + ce * span_mid),
             );
             let spread_tip = Vec3::new(
-                -6.8,
-                6.0 + sf * span_tip,
-                side * (19.5 + cf * span_tip),
+                -6.2 + stroke_sweep_x,
+                spread_elbow.y + st * span_outer,
+                spread_elbow.z + side * (ct * span_outer),
             );
 
             let sh_l = fold_shoulder.lerp(spread_shoulder, wing_spread);
             let el_l = fold_elbow.lerp(spread_elbow, wing_spread);
             let tp_l = fold_tip.lerp(spread_tip, wing_spread);
 
-            // 4 fanned primary feather tips along the trailing/outer edge of the wing
+            // 4 fanned primary feather tips trailing elastically behind the wrist!
             let mut primaries = [Vec3::default(); 4];
             for (i, prim) in primaries.iter_mut().enumerate() {
                 let f = i as f32 / 3.0; // 0 = leading outer tip, 3 = inner trailing feather
-                let p_span = lerp(span_tip + 4.5, span_mid + 5.0, f);
-                let p_x = lerp(-2.2, -17.8, f);
+                let p_lag = (wing_theta - (0.78 + f * 0.24)).sin() * 0.96 + 0.05;
+                let (sp_l, cp_l) = p_lag.sin_cos();
+                let p_outer = lerp(span_outer + 4.2, 5.5, f);
+                let p_x = lerp(-2.2, -17.6, f) + stroke_sweep_x * (1.0 - f * 0.65);
                 let spread_p = Vec3::new(
                     p_x,
-                    5.8 + sf * p_span - f * 2.2,
-                    side * (19.5 + cf * p_span),
+                    spread_elbow.y + sp_l * p_outer - f * 2.0,
+                    spread_elbow.z + side * (cp_l * p_outer),
                 );
                 let fold_p = fold_elbow.lerp(fold_tip, 0.4 + f * 0.6);
                 *prim = body_to_world(fold_p.lerp(spread_p, wing_spread));

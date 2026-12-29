@@ -1,94 +1,66 @@
-# 開發待辦與路線圖 — にゃんタッチ (NyanTouch)
+# にゃんタッチ (NyanTouch) 開發路線圖與待辦清單（TODO）
 
-本文件記錄 **にゃんタッチ (NyanTouch)** 已完成的核心版本進度、接下來的跨平台支援、新桌面動物角色、外觀深度客製化、體驗強化項目，以及使用 **Antigravity Swarm（`/swarm`）** 進行平行協作開發的建議分工方式。
-
----
-
-## ✅ 已完成（v0.2.0）
-- [x] **正式更名 `にゃんタッチ (NyanTouch)`** 與執行檔更名為 `NyanTouch.exe`。
-- [x] **原創黑底白線圓角方形肉球印章圖示**：純 Rust `build.rs` 產生 COFF `.rsrc` 內嵌多尺寸 `nyantouch.ico`，並支援高解析滿版大尺寸系統匣縮圖。
-- [x] **世界座標釘腳轉身 ＋ ±40° 僅轉頭 ＋ 低頭注視游標**：徹底告別旋轉台滑步，精調前腳（`8.5`）、站立前腳掌（`0.95`）與舉爪滯空掌尖（`1.50`）。
-- [x] **3D 骨架投影即時動態柔邊底影**：地板 XZ SDF 抽出 6 層平滑同心柔影＋落地腳掌接觸影，隨舉爪、奔跑、睡覺即時變形。
-- [x] **3× 超採樣反鋸齒大字體 HiDPI 圓角設定面板**：實心白底卡片、支援雙螢幕混合 DPI 偵測、6 種毛色視覺按鈕與 `60%–170%` 無段大小拉桿。
-- [x] **100% 紮實毛絨雙色緬因貓（銀虎斑／紅棕暖橘）** 與 3D 前後遮擋推金色毛線球動畫。
-- [x] **完整模組化與 `CompanionSpecies` Trait 插件化抽離**：拆分共用核心引擎（`src/render/sdf.rs`、`src/render/shadow.rs`）與 `src/species/mod.rs`（`CompanionSpecies` Trait），將貓咪遷移至獨立模組 `src/species/cat/`，100% 通過物件安全多型測試，為後續 `/swarm` 平行開發新動物鋪好地基。
+> 本清單追蹤 **にゃんタッチ (NyanTouch)** 在架構擴充、多平台支援、動態互動、外觀深度客製化與更多桌面動物夥伴的開發進度。
 
 ---
 
-## 🎨 外觀深度客製化系統（Custom Appearance）
-- [x] **眼睛樣式自由切換（Eye Style）**：
-  - [x] **現行款（橢圓貼紙眼）**：目前的修長橢圓外框／帶瞳孔樣式。
-  - [x] **圓環款（致敬簡約圓眼）**：偏正圓的空心外框圓眼（`○ ○`），可愛復古感更強。
-  - [x] **實心圓豆豆眼**：圓滾滾的純實心圓眼（`● ●`，搭配小高光反光點）。
-- [x] **自由調色盤（毛色與眼睛顏色調節）**：
-  - [x] 支援自由調整**主毛色（Fur）**、**斑紋／副色（Stripe / Patch）**、**胸毛／圍脖色（Bib）**與**眼睛顏色（Eye Color）**。
-  - [x] 在設定面板提供 12 色精選調色色票 ＋ HSV 無段彩虹拉桿即時預覽，並可一鍵還原預設毛色。
-  - [x] 支援儲存與套用「自訂外觀預設（Custom Preset）」（搭配選配本機設定檔記憶）。
+## 🏗️ 模組化架構與程式碼重構（已完成）
+
+- [x] **動物角色骨架與狀態抽離**：建立共用 `CompanionSpecies` Trait 與 `SpeciesKind` 列舉，將 `src/cat.rs` 拆分至 `src/species/cat/`、`src/species/shark/`、`src/species/red_panda/`、`src/species/sparrow/`，讓平台事件迴圈以多型統一驅動所有桌面夥伴。
+- [x] **渲染與特效模組拆解**：拆分為 `src/render/mod.rs`（三層深度遮擋合成與絲絨／羊毛氈質地後處理）、`src/render/sdf.rs`、`src/render/shadow.rs`、`src/render/coats.rs`（3D 曲面貼合條紋與斑紋）與 `src/render/face_fx.rs`。
+- [x] **零 `WH_KEYBOARD_LL` 鍵盤鉤子架構**：以 Windows Core Audio（`IAudioEndpointVolumeCallback`）取代全域鍵盤鉤子，零鍵盤監聽即可偵測系統音量變化，徹底消除防毒軟體啟發式誤報。
 
 ---
 
-## 🐾 更多桌面動物角色與推薦擴充架構
+## 🍎 跨平台支援（macOS）
 
-### 目標新增角色
-- [x] **🦈 鯊魚（Shark）**
-  - 側向 S 形連續波浪尾鰭推進，轉彎時胸鰭自動傾斜壓彎。
-  - 點擊 → 俏皮張嘴咬一口；滾輪 → 桶滾翻轉；待機 → 露出背鰭在水波紋底影上悠哉繞圈巡航。
-- [x] **🦝 小熊貓（Red Panda）**
-  - 蓬鬆環紋長尾、圓耳與招牌白臉頰斑紋。
-  - 中鍵點擊或搖晃滑鼠 → 做出經典超萌的「**雙手舉高站立威嚇**」姿勢；待機捲起蓬鬆環紋尾打盹。
-- [x] **🐦 球雀（很肥的球形麻雀／膨毛麻糬雀）**
-  - 超級圓滾滾的球形身體 SDF、小短喙、小短翅與翹翹的短尾。
-  - 移動：慢速時雙腳併攏「**蹦、蹦、蹦**」彈跳前進；滑鼠高速移動時張開小短翅**低空快速振翅撲騰滑翔**。
-  - 點擊 → 歪頭快速啄桌面（連點連啄）；滾輪 → 整顆球原地打滾翻滾；待機 → 縮起小腳、膨毛變成一顆極致圓潤的**麻糬球（Puff-ball）**打盹！
-- [ ] siamese cat
-- [ ] bengal cat
-
-### 🧩 推薦的擴充架構（Trait 插件化設計）
-為了讓新增動物**完全不破壞原本的貓咪邏輯**，也不讓渲染檔再度膨脹，已抽出一層精簡的共用介面：
-- [x] **共用核心引擎（`src/math.rs`、`src/render/sdf.rs`、`src/render/shadow.rs`）**：
-  - 共用 `math.rs`（22° 投影、2-Bone IK、臨界阻尼彈簧）、`sdf.rs`（膠囊、橢圓、`smin`、Marching Squares）與 `shadow.rs`（3D 動態地板柔影）。
-- [x] **定義 `CompanionSpecies` Trait（`src/species/mod.rs`）與獨立貓咪模組（`src/species/cat/`）**：
-  - 每個動物各自獨立一個子資料夾（`src/species/cat/`、`src/species/shark/`、`src/species/red_panda/`、`src/species/sparrow/`），實作統一物件安全的 `CompanionSpecies` Trait（含輸入事件、`update`、`render`、`render_cursor_dot` 與睡眠／暫停狀態）。
-  - **好處**：每隻新動物只需 ~300–500 行獨立程式碼、新增動物時零侵入既有角色，且**天然適合 Swarm 多代理平行各自開發一隻動物而不產生合併衝突**。
+- [x] **平台抽象層（`src/platform/`）**：將 Win32 實作移至 `src/platform/windows.rs`，並以原生 Cocoa / AppKit + CoreGraphics + CoreAudio 實作 `src/platform/macos.rs`（無任何額外第三方 GUI 依賴）。
+- [x] **macOS 原生透明浮層與選單列整合**：`NSWindow` 透明穿透視窗、選單列 `NSStatusItem` 圖示、`CGEventTap`／全域輸入事件與本機設定檔持久化（`~/Library/Application Support/NyanTouch/settings.ini`）。
+- [x] **GitHub Actions 自動跨平台建置與封裝**：`.github/workflows/release.yml` 推送 tag 即自動建置 Windows `.exe` 與 macOS Universal `.dmg`。
+- [ ] **macOS 實機體驗微調與簽章**：Apple Silicon / Intel 實機驗證 Accessibility 權限引導與後續 Developer ID 公證（Notarization）。
 
 ---
 
-## 🍎 Apple macOS 原生支援
-- [ ] **macOS 平台後端（`src/platform/macos.rs`）**：
-  - [ ] 透過 Cocoa `NSWindow` 實作透明、置頂、完全點擊穿透的懸浮視窗（`isOpaque = false`、`backgroundColor = .clear`、`ignoresMouseEvents = true`、`level = .statusBar`、`collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]`）。
-  - [ ] 將 `tiny-skia` 的 RGBA `Pixmap` 高速輸出至 `CGImage` / `CALayer`，並完整支援 Retina（`backingScaleFactor`）HiDPI 螢幕。
-  - [ ] 透過 `NSEvent.addGlobalMonitorForEvents` / `CGEventTap` 監聽全域滑鼠移動、點擊與滾輪事件，首次啟動時提供清楚的**輔助使用（Accessibility）權限**引導提示。
-  - [ ] 原生 macOS 選單列圖示（`NSStatusBar` / `NSStatusItem`）：沿用黑底白線肉球印章圖示，支援右鍵一鍵暫停／繼續、左鍵彈出圓角設定面板。
-  - [ ] 系統音量鍵偵測（`NX_SYSDEFINED` / CoreAudio 監聽）以觸發 `MEOW!` 互動動畫。
-- [ ] **跨平台自動化編譯與發布（`.github/workflows/release.yml`）**：
-  - [ ] 建立 GitHub Actions 自動發布流程，一次建置 `windows-latest`（`NyanTouch.exe`）與 `macos-latest`（Apple Silicon `aarch64-apple-darwin` 與 Intel `x86_64-apple-darwin` 的 `.app.zip`）。
-  - [ ] 於 README 補充 macOS Gatekeeper 首次開啟未簽章開源程式的說明（右鍵開啟或 `xattr -cr`）。
+## ✨ 體驗、動態互動與視覺引擎升級
+
+- [x] **高速急煞折返爪痕與揚塵**：高速奔跑急折返（> 115°）時觸發四腳煞車線與揚塵特效。
+- [x] **垂直急升跳躍撲抓游標（含超高目標蓄力扭屁股）**：高度自適應拋物線撲跳，直接躍向游標所在位置。
+- [x] **拖曳互動雙模式**：支援「推滾毛線球」與「臀部領先倒退抓厚紙板（附世界座標鎖定飛濺紙屑）」。
+- [x] **三語系下拉介面（繁中 / EN / 日本語）**與 **F9 全域快捷鍵**、**可拖曳設定面板**、**點擊 `%` 鍵盤輸入 20%–1500% 動態畫布大小**。
+- [x] **外溢式圓盤造型選單（Pie-Wedge Radial Menu）**：點擊／按住拖放 60 FPS 彈性彈出切換各物種造型。
+- [x] **選配內建合成音效（預設靜音）**：零外部音檔依賴，一鍵切換開關與自動記憶設定。
+- [x] **智慧睡眠省電節流**：睡覺前 **60 秒** 維持絲滑 60 FPS（讓浮動 `Zzz` 完全不卡頓），滿 1 分鐘後自動降為 50 ms（~20 FPS）並釋放高解析度計時器。
+- [x] **三層 3D 實體深度遮擋（頭／軀幹／尾巴）＋ 3D 曲面包裹條紋**：徹底根治背面視角尾巴透視重疊與橘貓木條感條紋問題。
+- [x] **可自由疊加的毛髮質地開關**：在「外觀調色」分頁提供 **貼紙外框**、**絲絨柔光（預設開啟）**、**羊毛氈** 三個可自由單獨或同時啟用的質地開關。
+- [x] **透明空心貓眼與異色瞳**：移除空心眼預設黑底（透出毛色只留金框），支援「橢圓／正圓 × 空心／實心」四組合與左右眼獨立調色。
 
 ---
 
-## ✨ 體驗、動態互動與安全性強化
-- [x] **高速急煞折返爪痕（Skid / Brake Claw Marks）**：高速奔跑／快走時若滑鼠瞬間急折返（方向變化 > 115°），貓咪急煞前傾同時在地板留下 3 道卡通剎車爪痕與小揚塵，約 0.58 秒內平滑淡出。
-- [x] **垂直急升跳躍撲抓游標（Vertical Leap / Pounce）**：滑鼠在貓咪上方且向上垂直加速度／速度超過門檻（附 1.85 秒防誤觸冷卻）時，貓咪先微蹲蓄力再斜向上躍起、雙前爪高舉撲抓（動態 3D 底影同步變淡縮小），隨後輕盈落地。
-- [x] **日文（日本語）介面語系**：新增第三語系切換（`繁中`／`EN`／`日本語`），自動偵測系統語言並呼應 `にゃんタッチ` 品牌名稱。
-- [ ] **選配內建音效（預設靜音）**：以純 Rust 即時合成輕量 WAV 並透過 Win32 `PlaySoundW` 非同步播放（喵聲、呼嚕聲、輕拍聲、麻雀啾啾聲），在設定面板提供獨立開關。
-- [x] **以 Windows Core Audio（`IAudioEndpointVolumeCallback`）取代 `WH_KEYBOARD_LL`**：零鍵盤鉤子即可偵測系統音量變化，徹底消除未簽章執行檔可能遇到的防毒軟體／SmartScreen 啟發式誤報。
-- [x] **選配本機設定檔記憶**：於設定面板提供 opt-in 開關，勾選後自動將毛色、眼睛樣式、自訂調色／預設、大小拉桿比例、定位點、音效與語系記憶於 `%APPDATA%\NyanTouch\settings.ini`（關閉時自動清除檔案）。
-- [ ] **多隻夥伴列隊模式**：可選開關，一次召喚 2–3 隻不同毛色／動物彼此排隊跟隨游標。
-- [ ] **Linux 桌面支援（`src/platform/linux.rs`）**：透過 Wayland `wlr-layer-shell` 或 X11 透明合成視窗搭配 StatusNotifierItem 系統匣實作。
+## 🐾 桌面動物角色與造型庫
 
----
+### 🐱 貓咪（6 款造型）
+- [x] 黑貓（Black）、橘貓（Orange，升級 3D 曲面條紋）、**豹貓（Bengal，取代白貓，雙色玫瑰紋＋額頭 M 紋＋環尾）**、**三花貓（Calico，八字白臉＋橘黑背鞍＋花尾）**、銀虎斑緬因貓、紅棕緬因貓。
+- [ ] **緬因貓水彩羽毛毛髮質感升級**：奶油胸毛瀑布流蘇、深棕肩羽前臂毛叢、細白鬍鬚與漸層黑尖蓬尾。
+- [ ] **Fix the dps drop for maincoons**
+- [ ] **暹羅貓（Siamese）**：重點色耳鼻尾與冰藍眼造型。
 
-## 🤖 使用 Antigravity Swarm（`/swarm`）平行推進本專案
+### 🦈 鯊魚（4 款造型）
+- [x] **雙髻鯊（Hammerhead）升級**：圓潤卡通雙髻頭＋高聳鐮刀背鰭＋超長飄逸上尾鰭。
+- [x] **鯨鯊（Whale Shark）升級**：寬扁方正大頭＋寬展胸鰭＋修長後段身形＋滿身星空圓點與淡網格。
+- [x] **殺人鯨（Orca）**：經典黑白眼斑、高背鰭與銀灰馬鞍斑。
+- [ ] **改善閒置破浪水花（Boat-Wake Bow Splash）**：以動態 V 字白浪水花取代靜態同心圓，且僅於背鰭滑行移動時生成。
+- [x] **滾輪頭部先行漸進翻滾（Head-First Barrel Roll）**：由頭部率先啟動扭轉，再順著脊椎與尾鰭波浪式跟進翻身。
+- [ ] **經典藍鯊（Classic Blue Shark）卡通造型改版**：依大白鯊／鯖鯊流線造型方案定稿後套用。
+- [ ] **鯊魚點擊衝刺撲咬游標（Dash & Bite Cursor）**：取代現有原地叫喊線條，點擊時朝游標短衝並大口咬住游標！
 
-### 什麼時候推薦開 Swarm？（兩階段策略）
-1. **階段 0（先不用 Swarm，單對話打好地基）**：先由單一代理完成 `CompanionSpecies` Trait 介面抽離與 `src/species/cat/` 遷移，確認 `cargo test` 全過，避免多個 Worker 各自發明不相容的介面。
-2. **階段 1（非常推薦開 `/swarm` 平行加速！）**：地基定型後，每隻動物與客製化 UI 各自擁有獨立資料夾，完全互不打架：
-   - **平行組 A（三隻新動物＋視覺審查）**：
-     - `worker-shark` → 獨立開發 `src/species/shark/`（S 波浪泳姿＋張嘴點擊＋桶滾）。
-     - `worker-redpanda` → 獨立開發 `src/species/red_panda/`（環紋長尾＋舉手站立威嚇）。
-     - `worker-sparrow` → 獨立開發 `src/species/sparrow/`（球雀蹦跳＋振翅滑翔＋膨毛麻糬球）。
-     - `verifier` → 跑全部多角度快照測試、逐張檢查視覺外觀與 3D 動態陰影，確認零破圖。
-   - **平行組 B（客製化系統＋跨平台／安全性強化）**：
-     - `worker-customizer` → 實作眼睛三種樣式、自訂毛色／瞳色與設定面板調色 UI。
-     - `worker-audio` → 實作選配音效與 `IAudioEndpointVolumeCallback` 取代 `WH_KEYBOARD_LL`。
-     - `worker-macos` → 實作 `src/platform/macos.rs` 與 GitHub Actions 跨平台 Release 流程。
+### 🐼 小熊貓（Red Panda）
+- [x] 雙足站立威嚇、滾輪翻滾與蓬鬆環紋大尾捲尾入睡。
+
+### 🐦 球雀（Plump Sparrow，8 款鳥類造型）
+- [x] 樹麻雀、北長尾山雀、紅頭長尾山雀、灰藍山雀、紅耳鵯、家燕、大山雀、棕背伯勞。
+- [ ] **球雀拍翅飛行物理與視覺修復**：將目前 18–24 Hz（在 60 FPS 下僅 2.5–3 幀造成嚴重頻閃卡頓）修正為流暢 **7–10 Hz 非對稱拍翅**，加入「下撲伸展／上收折肘」、手腕羽尖相位延遲與動態殘影扇面。
+
+### 🗳️ 社群投票候選新夥伴（依 README 問卷結果陸續開發）
+- [ ] **皮卡丘（Pikachu）**
+- [ ] **耿鬼（Gengar）**
+- [ ] **其他社群許願夥伴**
