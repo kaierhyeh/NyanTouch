@@ -18,10 +18,11 @@
 ## ✨ 特色亮點
 
 - **🐾 多種動物**：
-  - **貓咪（6 款造型）**：黑貓、橘貓、白貓、三花貓，以及蓬鬆毛絨的緬因貓。
-  - **鯊魚（4 款造型）**：經典鯊魚、雙髻鯊、鯨鯊、虎鯨，還會潛水露出背鰭滑過水波！
+  - **貓咪（6 款造型）**：黑貓、橘貓、豹貓、三花貓，以及蓬鬆毛絨的銀虎斑／紅棕緬因貓。
+  - **鯊魚與虎鯨（4 款造型）**：經典藍鯊、雙髻鯊、鯨鯊，以及擁有水平對稱尾鰭與上下鯨豚泳姿的虎鯨！
   - **小熊貓**：蓬鬆條紋大尾巴，點擊會站起來舉起雙手威嚇！
-  - **球雀（8 款鳥寶造型）**：圓滾滾的樹麻雀、銀喉長尾山雀、紅頭長尾山雀、白頭翁等。
+  - **球雀（8 款鳥寶造型）**：圓滾滾的樹麻雀、北長尾山雀、紅頭長尾山雀、灰藍山雀、紅耳鵯、家燕、大山雀、棕背伯勞，每種鳥都有專屬的隨機真實鳥鳴！
+- **🔊 選配真實動物音效（預設靜音）**：內嵌真實貓咪喵聲與呼嚕聲，以及 8 種球雀各自的專屬鳥鳴，開關一鍵切換並自動記憶。
 - **🎨 客製外觀**：
   - 貓咪支援自由調整毛色、眼睛顏色。
   - 按 **`F9`** 或點擊右下角系統匣縮圖即可開啟設定面板。(右鍵暫停)
@@ -30,20 +31,18 @@
   - **不監聽鍵盤輸入**（音量互動直接向系統查詢狀態），無需上網、免安裝、單一執行檔大小 1 MB。
   - 夥伴捲起來睡著後會自動進入省電模式，日常使用僅佔極低記憶體與 CPU。
 
-## 🎮 豐富互動玩法 <a href="#top-zh"><img align="right" height="30" src="https://img.shields.io/badge/-%E2%86%91_TOP-sienna?style=for-the-badge" alt="↑ TOP" /></a>
+## 🎮 互動 <a href="#top-zh"><img align="right" height="30" src="https://img.shields.io/badge/-%E2%86%91_TOP-sienna?style=for-the-badge" alt="↑ TOP" /></a>
 
-| 你做的動作 | 桌面夥伴的反應 |
-| :--- | :--- |
-| **移動滑鼠** | 微動時會先好奇轉頭看你，拉遠後會依速度從「慢走 → 小跑步 → 飛奔」追上來 |
-| **左鍵 / 右鍵 / 中鍵點擊** | 貓咪會高舉小手用力拍地板並冒出金黃拍擊線（鯊魚會張嘴咬咬、小熊貓會舉雙手威嚇、球雀會展翅啄點） |
-| **按住左鍵拖曳（雙模式可選）** | **毛線球模式**：雙前爪往前滾推金色毛線球<br/>**厚紙板模式**：貓咪倒退著左右爪狂抓地板，沿著游標軌跡留下連續厚紙板抓痕，停手時抓爪也會跟著暫停！ |
-| **高速急煞折返** | 奔跑中突然大角度折返時，貓咪會四腳急煞並揚起小小灰塵與煞車痕 |
-| **游標快速往上拉** | 貓咪會蹲低蓄力（目標超高還會可愛扭屁股瞄準！）接著縱身一躍飛撲游標 |
-| **滾動滑鼠滾輪** | 貓咪把尾巴蜷進肚子裡原地翻跟斗（鯊魚會做 360° 翻滾水花！） |
-| **在附近輕搖 / 猛搖滑鼠** | 輕輕搖會開心繞圈、冒愛心與呼嚕聲；瘋狂亂搖會追著尾巴轉到頭暈翻肚冒星星 |
-| **調整系統音量** | 轉頭露出開心彎眼 `∩ ∩` 與小尖牙，頭頂彈出手繪感 `MEOW!`（靜音顯示 `...`）氣泡 |
-| **電腦忙碌轉圈中** | 乖乖坐下來歪頭陪你等，額頭上會出現同步旋轉的白色載入動畫 |
-| **放著不動 / 輕輕叫醒** | 坐下 → 趴著打瞌睡 → 捲成毛球熟睡飄出 `Zzz`；醒來還會先做個超舒服的大伸懶腰 |
+| 動作 | 🐱 貓咪 | 🦈 鯊魚與虎鯨 | 🦝 小熊貓 | 🐦 球雀 |
+| :--- | :--- | :--- | :--- | :--- |
+| **移動滑鼠** | 跟隨跑跳 | 慢游擺尾 | 搖晃條紋大尾巴跟隨或奔跑 | 慢速雙腳彈跳；高速展翅低空滑翔 |
+| **點擊滑鼠** | 拍地板 | 大口咬 | 站立「威嚇」 | 歪頭啄地 |
+| **拖曳滑鼠** | 推毛球 / 抓紙板 | — | — | — |
+| **滑鼠滾輪** | 翻滾 | 翻滾 | 翻滾 | 翻滾 |
+| **調整系統音量** | `MEOW!` | 張口大喊並冒出氣泡 | — | 鳴叫 |
+| **身邊來回移動** | 轉圈呼嚕 | — | — | — |
+| **快速甩動滑鼠** | 暈眩翻肚 | — | — | — |
+| **放置** | 睡覺 | 潛水 | 睡覺 | 睡覺 |
 
 ### 快捷鍵與系統匣操作
 - **`F9` 全域快捷鍵** / **左鍵點擊貓掌縮圖**：隨時開啟或關閉設定面板（按住面板頂端標題列可自由拖曳移動；點擊外部或按 `Esc` 自動收合）。
@@ -63,15 +62,15 @@
 git status
 
 # 2. 加入全部變更並 commit
-git add -A
+git add -A    # Everything under the project
 git commit -m "<comment>"
 
 # 3. 推送主分支到 GitHub
 git push origin main
 
 # 4. 建立並推送 Release 標籤（會自動觸發 Windows + 2 種 Mac 建置）
-git tag -a v0.5.0 -m "Release v0.5.0"
-git push origin v0.5.0
+git tag -a v0.6.0 -m "Release v0.6.0"
+git push origin v0.6.0
 ```
 
 </details>
@@ -147,48 +146,43 @@ cargo test --release
   <img src="assets/nyantouch_icon.png" alt="にゃんタッチ (NyanTouch) Icon" width="110" />
 </p>
 
-Bring a lively little 2.5D sticker pet to your desktop! Watch it chase your cursor, swat the floor, push a yarn ball, scratch cardboard, pounce into the air, and curl up for a cozy nap right on top of your open windows.  
-**にゃんタッチ (NyanTouch)** is completely portable, click-through, super lightweight, and available for both **Windows** and **macOS**.
+Let a lively little 2.5D sticker animal live on your desktop—chasing your cursor, playing around, and curling up for a nap!  
+**にゃんタッチ (NyanTouch)** is portable, supports **Windows** & **macOS**, weighs ~1 MB, and uses minimal resources.
 
 <p align="center">
   <img src="assets/preview.png" alt="にゃんタッチ (NyanTouch) Preview" width="94%" />
   <br/>
-  <em>Adorable live-rendered desktop companions: 6 Cat coats, 4 Sharks, Red Panda, and 8 Round Sparrows with playful physics and zero sprite sheets.</em>
+  <em>Lively 2.5D sticker companions: 6 Cat styles, 4 Sharks & Orca, Red Panda, and 8 Round Sparrows.</em>
 </p>
 
 ## ✨ Highlights
 
-- **🐾 Multiple Desktop Companions**:
-  - **Cats (6 Styles)**: Black, Orange Tabby, White, Calico, plus two fluffy **Maine Coons** (Silver Tabby & Autumn Red-Brown).
-  - **Sharks (4 Styles)**: Classic Shark, Hammerhead, Whale Shark, and Orca—complete with dorsal-fin cruising ripples and bite splashes.
-  - **Red Panda**: Bouncy striped tail and an adorable standing two-paw threat pose when you click!
-  - **Round Sparrows (8 Bird Styles)**: Plump Tree Sparrow, Long-Tailed Tit, Red-Whiskered Bulbul, Azure Tit, and more hopping around your screen.
-- **🎨 Custom Colors & Heterochromia (Odd Eyes)**:
-  - Customize your cat's **Fur**, **Stripes**, **Chest Bib**, and even set **Left & Right Eye colors independently** (with a one-click **Sync Eyes** button).
-  - Mix and match **Eye Shape (Oval / Circle)** × **Eye Fill (Hollow / Filled)** for 4 distinct looks, and save your favorite custom preset!
-- **🔍 Resize Freely (20%–1500%)**: Use the smooth slider—or **click the `%` badge** to type any custom size straight from your keyboard, from a tiny pocket buddy all the way up to a giant full-screen cat (plus a quick `↺` reset button).
-- **🖱️ Never Gets in Your Way**:
-  - Stays gently above your apps without ever blocking clicks, dragging, or typing.
-  - Press **`F9`** or click the tray paw icon to open the floating Settings Panel—**drag the top header bar** to move it anywhere on screen. Supports **繁體中文 / English / 日本語** and automatically remembers your preferences.
-  - Includes a matching **sticker cursor dot** and optional **cute sound effects** (muted by default).
-- **🪶 Tiny, Gentle & Privacy-Friendly**:
-  - **Zero keyboard hooks**—never intercepts your typing. Works 100% offline in a single tiny portable file.
-  - Automatically slows down to save power whenever your companion curls up asleep.
+- **🐾 Multiple Companions**:
+  - **Cats (6 Styles)**: Black, Orange Tabby, Bengal, Calico, plus fluffy Silver Tabby & Autumn Red-Brown Maine Coons.
+  - **Sharks & Orca (4 Styles)**: Classic Blue Shark, Hammerhead, Whale Shark, and Orca (with symmetric horizontal whale flukes and vertical cetacean swimming!).
+  - **Red Panda**: Fluffy striped tail, and stands upright raising both paws in a cute threat pose when clicked!
+  - **Round Sparrows (8 Bird Styles)**: Tree Sparrow, Long-Tailed Tit, Black-Throated Tit, Azure Tit, Red-Whiskered Bulbul, Barn Swallow, Great Tit, and Long-Tailed Shrike—each with its own exclusive real chirp voice set!
+- **🔊 Optional Real Animal Audio (Muted by Default)**: Built-in real cat meow & purr plus 8 exclusive sparrow voice sets—one-click toggle, automatically remembered.
+- **🎨 Custom Appearance**:
+  - Customize your cat's fur and eye colors freely.
+  - Press **`F9`** or left-click the tray paw icon to open the Settings Panel (right-click to pause).
+- **🔍 Resize Freely (20%–1500%)**: Use the smooth slider or **click the `%` number** to type any size from your keyboard—from a tiny pocket buddy up to a nearly full-screen pet, with a `↺` one-click reset!
+- **🪶 Ultra-Lightweight**:
+  - **Zero keyboard hooks** (volume interaction queries system state directly), 100% offline, portable, single ~1 MB executable.
+  - Automatically enters power-saving mode when your companion curls up asleep.
 
-## 🎮 Playful Interactions <a href="#top-en"><img align="right" height="30" src="https://img.shields.io/badge/-%E2%86%91_TOP-sienna?style=for-the-badge" alt="↑ TOP" /></a>
+## 🎮 Interactions <a href="#top-en"><img align="right" height="30" src="https://img.shields.io/badge/-%E2%86%91_TOP-sienna?style=for-the-badge" alt="↑ TOP" /></a>
 
-| Your Action | Companion Reaction |
-| :--- | :--- |
-| **Move Cursor** | Glances curiously at small moves, then naturally walks, trots, or bounds to catch up |
-| **Left / Right / Middle Click** | Raises a paw for an energetic swat with golden spark lines (Sharks chomp, Red Pandas stand & wave both paws, Sparrows hop & peck) |
-| **Click & Drag (2 Modes)** | **Yarn Ball**: Rolls a golden yarn ball forward with both paws<br/>**Cardboard**: Backs up while rapidly scratching a continuous cardboard claw trail along your cursor path, pausing the moment you stop! |
-| **Sudden High-Speed U-Turn** | Skids to a halt with cute brake claw marks and little dust puffs |
-| **Quick Upward Flick** | Crouches (and wiggles its butt for extra-high targets!) before leaping up to pounce at your cursor |
-| **Mouse Wheel Scroll** | Tucks its tail into its belly for a continuous somersault roll (Sharks do a 360° splash barrel roll!) |
-| **Gentle / Fast Mouse Shake** | Gentle shakes bring happy circles, hearts, and purrs; wild shakes trigger a dizzy tail-chase flop with orbiting stars |
-| **System Volume Keys** | Looks toward you with happy `∩ ∩` eyes, tiny fangs, and a hand-drawn `MEOW!` (`...` on mute) speech bubble |
-| **System Busy / Loading** | Sits patiently with a spinning white loading wheel right on its forehead |
-| **Idle / Wake Up** | Sits → loafs with sleepy eyelids → curls up asleep (`Zzz`); gently waking triggers a big cozy stretch |
+| Action | 🐱 Cat | 🦈 Shark & Orca | 🦝 Red Panda | 🐦 Sparrow |
+| :--- | :--- | :--- | :--- | :--- |
+| **Move Cursor** | Chase & hop | Swim & wag tail | Follow or run with striped tail | Slow hop; fast low wing-glide |
+| **Click** | Swat floor | Big bite | Standing threat pose | Head-tilt peck |
+| **Drag** | Push yarn / scratch cardboard | — | — | — |
+| **Mouse Wheel** | Roll | Roll | Roll | Roll |
+| **System Volume** | `MEOW!` | Open wide with bubbles | — | Chirp |
+| **Rub Nearby** | Circle & purr | — | — | — |
+| **Rapid Shake** | Dizzy belly-flop | — | — | — |
+| **Idle** | Sleep | Dive & patrol | Sleep | Sleep |
 
 ### Quick Controls
 - **`F9` Global Hotkey** or **Left-Click Tray Paw Icon**: Opens/closes the Settings Panel (drag the top title bar to reposition; click outside or press `Esc` to close).

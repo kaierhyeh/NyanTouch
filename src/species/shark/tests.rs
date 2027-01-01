@@ -175,12 +175,63 @@ fn shark_behaviors_swave_bite_barrel_roll_and_dorsal_idle() {
         "Shark DorsalCruise must stay at 60 FPS (is_sleeping == false) so ripples never lag!"
     );
     let ip0 = idle.evaluate_pose();
+    let pos0 = idle.pos;
     assert!(ip0.submerge > 0.85, "Expected submerged dorsal cruise pose, got {:.2}", ip0.submerge);
     assert!(!ip0.ripples.is_empty(), "Expected movement-triggered water ripples during DorsalCruise");
-    step(&mut idle, 0.6);
-    let ip1 = idle.evaluate_pose();
-    let orbit_move = ip1.spine[3].sub(ip0.spine[3]).len();
-    assert!(orbit_move > 1.5, "Expected shark to cruise in a circle during DorsalCruise");
+    // Step 12 seconds of idle patrol: must meander organically (BOTH left & right turns + varying speed +
+    // active tail swimming undulation!) AND stay strictly bounded within ~2 body lengths!
+    let mut max_excursion = 0.0_f32;
+    let mut moved_after_1s = 0.0_f32;
+    let mut saw_left_turn = false;
+    let mut saw_right_turn = false;
+    let mut min_spd = f32::INFINITY;
+    let mut max_spd = 0.0_f32;
+    let mut min_tail_z = f32::INFINITY;
+    let mut max_tail_z = f32::NEG_INFINITY;
+    for i in 0..750 {
+        idle.update(0.016);
+        let d = idle.pos.sub(start).len();
+        max_excursion = max_excursion.max(d);
+        if i == 50 {
+            moved_after_1s = idle.pos.sub(pos0).len();
+        }
+        if idle.yaw_vel > 0.35 {
+            saw_right_turn = true;
+        }
+        if idle.yaw_vel < -0.35 {
+            saw_left_turn = true;
+        }
+        let spd = idle.vel.len();
+        min_spd = min_spd.min(spd);
+        max_spd = max_spd.max(spd);
+        if i % 4 == 0 {
+            let p = idle.evaluate_pose();
+            let rel = p.spine[7].sub(p.spine[3]).rotate_y(-p.yaw);
+            min_tail_z = min_tail_z.min(rel.z);
+            max_tail_z = max_tail_z.max(rel.z);
+        }
+    }
+    assert!(
+        moved_after_1s > 30.0,
+        "Expected shark to roam during DorsalCruise, moved only {moved_after_1s:.1} px in 0.8s"
+    );
+    assert!(
+        saw_left_turn && saw_right_turn,
+        "DorsalCruise should meander randomly left AND right (not a fixed clockwise circle): left={saw_left_turn}, right={saw_right_turn}"
+    );
+    assert!(
+        (max_spd - min_spd) > 25.0,
+        "DorsalCruise speed should pulse organically (Burst-and-Glide), got [{min_spd:.1}, {max_spd:.1}]"
+    );
+    assert!(
+        (max_tail_z - min_tail_z) > 8.0,
+        "DorsalCruise tail must actively undulate (not slide stiffly), got tail Z swing {:.2}",
+        max_tail_z - min_tail_z
+    );
+    assert!(
+        max_excursion <= 170.0,
+        "DorsalCruise wandered too far off-screen! max_excursion={max_excursion:.1} px (expected ~1 body length radius / 2 body length diameter)"
+    );
 }
 
 #[test]
@@ -660,6 +711,8 @@ fn verify_v062_shark_occlusion_and_bite_targeting() {
         dir_xz: r.dir_xz,
         progress: (r.progress + 0.18).min(0.95),
         alpha: r.alpha * 0.95,
+        seed: r.seed ^ 0x4242_1337,
+        turn_bias: r.turn_bias,
     }).collect();
     b2_pose.ripples.extend(extra_rips);
     let mut t_b2 = Pixmap::new(SIZE, SIZE).unwrap();
@@ -726,4 +779,168 @@ fn verify_v062_shark_occlusion_and_bite_targeting() {
     sheet
         .save_png(out_dir().join("v063_shark_demo_choices.png"))
         .unwrap();
+}
+
+#[test]
+fn orca_has_symmetric_horizontal_flukes_and_vertical_swim_wave() {
+    let start = Vec2::new(500.0, 500.0);
+    let mut orca = SharkController::new(start);
+    orca.set_variant(SharkVariant::Orca);
+    orca.yaw = 0.0;
+    orca.bank_roll = 0.0;
+
+    // Verify 90-degree horizontal left/right fluke symmetry in upright straight pose (yaw = 0)
+    let pose0 = orca.evaluate_pose();
+    let root = pose0.caudal[0];
+    let left_tip = pose0.caudal[2];
+    let right_tip = pose0.caudal[4];
+    let left_mid = pose0.caudal[1];
+    let right_mid = pose0.caudal[3];
+    assert!(
+        (left_tip.y - right_tip.y).abs() < 0.05 && (left_mid.y - right_mid.y).abs() < 0.05,
+        "Orca flukes should lie horizontally (equal Y): left={left_tip:?}, right={right_tip:?}"
+    );
+    assert!(
+        ((left_tip.z - root.z) + (right_tip.z - root.z)).abs() < 0.05,
+        "Orca left and right flukes must be symmetric about center: left_dz={}, right_dz={}",
+        left_tip.z - root.z,
+        right_tip.z - root.z
+    );
+    assert!(
+        (right_tip.z - left_tip.z).abs() > 36.0,
+        "Orca horizontal fluke span too narrow: {:.2}",
+        (right_tip.z - left_tip.z).abs()
+    );
+
+    // Verify dorsoventral (up-down Y) whale swimming motion dominates over lateral sway
+    orca.pos = Vec2::new(start.x - 100.0, start.y);
+    orca.cursor = start;
+    let mut min_y = f32::INFINITY;
+    let mut max_y = f32::NEG_INFINITY;
+    let mut min_z = f32::INFINITY;
+    let mut max_z = f32::NEG_INFINITY;
+    for step_i in 0..80 {
+        orca.on_mouse_move(orca.cursor.add(Vec2::new(9.0, 0.0)));
+        orca.update(0.016);
+        if step_i < 25 {
+            continue;
+        }
+        let p = orca.evaluate_pose();
+        let rel = p.spine[7].sub(p.spine[3]).rotate_y(-p.yaw);
+        min_y = min_y.min(rel.y);
+        max_y = max_y.max(rel.y);
+        min_z = min_z.min(rel.z);
+        max_z = max_z.max(rel.z);
+    }
+    let y_range = max_y - min_y;
+    let z_range = max_z - min_z;
+    assert!(
+        y_range > 6.0,
+        "Orca tail should undulate vertically (dorsoventral whale stroke), got Y range {y_range:.2}"
+    );
+    assert!(
+        y_range > z_range * 3.0,
+        "Orca swimming should be predominantly vertical (not lateral fish wiggle): Y={y_range:.2}, Z={z_range:.2}"
+    );
+}
+
+#[test]
+fn shark_fast_swim_diagonal_and_uturn_align_with_25d_projection() {
+    let start = Vec2::new(200.0, 200.0);
+    let mut s = SharkController::new(start);
+    s.pos = start;
+
+    // 1. Diagonal 45° sprint: projected 3D nose tangent must match screen travel vector (zero 24° crab-slide!)
+    let mut cur = start;
+    for _ in 0..45 {
+        cur = cur.add(Vec2::new(24.0, 24.0));
+        s.on_mouse_move(cur);
+        s.update(0.016);
+    }
+    assert!(
+        matches!(s.state, SharkState::FastSwim),
+        "Expected FastSwim during diagonal sprint, got {:?} (vel={:?})",
+        s.state,
+        s.vel
+    );
+    let vel_ang = s.vel.y.atan2(s.vel.x);
+    let pose = s.evaluate_pose();
+    let p_head = crate::math::project(pose.spine[0], Vec2::default(), 1.0);
+    let p_mid = crate::math::project(pose.spine[3], Vec2::default(), 1.0);
+    let proj_ang = (p_head.y - p_mid.y).atan2(p_head.x - p_mid.x);
+    let slip_deg = crate::math::wrap_angle(proj_ang - vel_ang).abs().to_degrees();
+    assert!(
+        slip_deg < 11.0,
+        "Expected perspective-aligned diagonal swim (< 11° slip, was ~24.5° crab-slide), got {slip_deg:.1}°"
+    );
+
+    // 2. Sharp 180° U-turn during FastSwim: decelerates into apex while staying submerged & banking cleanly
+    let pre_turn_spd = s.vel.len();
+    let reverse_target = s.pos.add(Vec2::new(-520.0, -520.0));
+    s.on_mouse_move(reverse_target);
+    let mut min_turn_spd = f32::INFINITY;
+    let mut max_bank = 0.0_f32;
+    let mut stayed_fast = false;
+    for _ in 0..22 {
+        s.update(0.016);
+        min_turn_spd = min_turn_spd.min(s.vel.len());
+        max_bank = max_bank.max(s.bank_roll.abs());
+        if matches!(s.state, SharkState::FastSwim) && s.yaw_vel.abs() > 2.5 {
+            stayed_fast = true;
+        }
+    }
+    assert!(stayed_fast, "Shark should stay in FastSwim while carving a sharp apex turn");
+    assert!(
+        min_turn_spd < pre_turn_spd * 0.85,
+        "Expected smooth cornering deceleration into U-turn apex (pre={pre_turn_spd:.0}, min={min_turn_spd:.0})"
+    );
+    assert!(
+        max_bank > 0.45,
+        "Expected visible hydrofoil banking roll during FastSwim U-turn, got {max_bank:.2} rad"
+    );
+}
+
+#[test]
+#[ignore = "performance benchmark; run with --ignored --nocapture"]
+fn bench_shark_turning_perf() {
+    use std::time::Instant;
+    let start = Vec2::new(500.0, 500.0);
+
+    let bench = |label: &str, variant: SharkVariant, fast: bool, turn: bool| {
+        let mut c = SharkController::new(start);
+        c.set_variant(variant);
+        c.pos = start;
+        c.yaw = 0.0;
+        let lead = if fast { 980.0 } else { 150.0 };
+        for _ in 0..24 {
+            c.cursor = c.pos.add(Vec2::new(lead, 0.0));
+            c.cursor_vel = Vec2::default();
+            c.update(0.016);
+        }
+        if turn {
+            for _ in 0..10 {
+                c.cursor = c.pos.add(Vec2::new(-lead * 0.35, lead * 0.94));
+                c.cursor_vel = Vec2::default();
+                c.update(0.016);
+            }
+        }
+        let pose = c.evaluate_pose();
+        let mut pm = Pixmap::new(SIZE, SIZE).unwrap();
+        // Warmup
+        for _ in 0..5 {
+            render_shark(&mut pm, &pose, c.scale, false);
+        }
+        let iters = 80;
+        let t0 = Instant::now();
+        for _ in 0..iters {
+            render_shark(&mut pm, &pose, c.scale, false);
+        }
+        let avg_ms = t0.elapsed().as_secs_f64() * 1000.0 / iters as f64;
+        println!("PERF [{label}]: {avg_ms:.3} ms/frame (submerge={:.2})", pose.submerge);
+    };
+
+    bench("Classic Straight Swim", SharkVariant::Classic, false, false);
+    bench("Classic Sharp Turn   ", SharkVariant::Classic, false, true);
+    bench("Classic FastSwim Turn", SharkVariant::Classic, true, true);
+    bench("WhaleShark Sharp Turn", SharkVariant::WhaleShark, false, true);
 }

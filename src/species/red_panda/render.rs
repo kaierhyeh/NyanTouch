@@ -11,17 +11,15 @@ use crate::render::sdf::{
 };
 use crate::render::shadow::{draw_dynamic_planar_shadow, project_to_floor};
 
+use super::surface3d::paint_red_panda_surface_3d;
 use super::{RedPandaEyeMode, RedPandaRigPose};
 
 // Iconic Red Panda 2.5D Die-Cut Sticker Palette (100% solid opaque!)
 #[inline] fn fur_russet() -> Color { Color::from_rgba8(206, 88, 40, 255) } // #CE5828
-#[inline] fn fur_light() -> Color { Color::from_rgba8(224, 112, 56, 255) } // warm crown/back highlight
 #[inline] fn fur_deep() -> Color { Color::from_rgba8(152, 52, 24, 255) } // rich tear-stripe & shade
-#[inline] fn espresso() -> Color { Color::from_rgba8(35, 27, 26, 255) } // #231B1A legs, belly, ear backs, tail tip
-#[inline] fn espresso_soft() -> Color { Color::from_rgba8(58, 45, 42, 255) } // subtle 3D form sheen
-#[inline] fn cream_ring() -> Color { Color::from_rgba8(244, 223, 190, 255) } // #F4DFBE plush tail ring
-#[inline] fn cream_shade() -> Color { Color::from_rgba8(222, 192, 152, 255) } // soft underside of tail ring
-#[inline] fn white_face() -> Color { Color::from_rgba8(252, 248, 242, 255) } // crisp warm-white cheeks, muzzle, eyebrows, ear rims
+#[inline] fn espresso() -> Color { Color::from_rgba8(35, 27, 26, 255) } // #231B1A cursor dot & ears
+#[inline] fn cream_ring() -> Color { Color::from_rgba8(244, 223, 190, 255) } // cursor dot accent
+#[inline] fn white_face() -> Color { Color::from_rgba8(252, 248, 242, 255) } // crisp warm-white cheeks, muzzle, eyebrows
 #[inline] fn paw_pad() -> Color { Color::from_rgba8(136, 92, 86, 255) } // adorable spread paw pad beans
 #[inline] fn sticker_white() -> Color { Color::from_rgba8(248, 248, 246, 255) } // die-cut sticker border
 #[inline] fn ink_outline() -> Color { Color::from_rgba8(36, 25, 22, 255) } // crisp dark outer contour
@@ -39,7 +37,7 @@ fn rgba_clamped(r: f32, g: f32, b: f32, a: f32) -> Color {
 }
 
 #[inline]
-fn tail_radius_at(f: f32, s: f32) -> f32 {
+pub(super) fn tail_radius_at(f: f32, s: f32) -> f32 {
     // Plush thick ringed tail: swells generously through the middle, rounds warmly at the tip!
     let swell = (f * PI).sin().powf(0.65) * 3.2;
     (5.5 + swell - f * 0.45) * s
@@ -119,17 +117,6 @@ fn draw_red_panda_shadow(pixmap: &mut Pixmap, pose: &RedPandaRigPose, origin: Ve
     }
 
     draw_dynamic_planar_shadow(pixmap, &caps, &contacts, origin, s, pose.shadow_scale);
-}
-
-#[derive(Clone, Copy)]
-enum DrawItem {
-    TorsoBack(usize),
-    BellyVentral(usize),
-    LegUpper(usize),
-    LegLower(usize),
-    TailSeg(usize),
-    Ear(bool), // true = left
-    Head,
 }
 
 pub fn render_red_panda(pixmap: &mut Pixmap, pose: &RedPandaRigPose, scale: f32, show_bones: bool) {
@@ -355,192 +342,76 @@ pub fn render_red_panda(pixmap: &mut Pixmap, pose: &RedPandaRigPose, scale: f32,
 
     let mask_ref = body_mask.as_ref();
 
-    // Pass 3: Depth-sorted 2.5D anatomical coloration & iconic markings (clipped to body_mask!)
-    let body_fwd = Vec3::new(pose.body_yaw.cos(), 0.0, pose.body_yaw.sin());
-    let ventral_points: Vec<(Projected, f32)> = (0..5)
-        .map(|i| {
-            // Ventral belly/chest position shifts from underside (quadruped) to front-facing (standing threat)
-            let fwd_shift = lerp(if i >= 3 { 4.2 } else { 0.8 }, 5.6, pose.threat_blend);
-            let down_shift = lerp(5.4, 0.8, pose.threat_blend);
-            let vp = pose.spine[i]
-                .add(body_fwd.scale(fwd_shift))
-                .add(Vec3::new(0.0, -down_shift, 0.0));
-            let r = pose.spine_radii[i] * lerp(0.82, 0.94, pose.threat_blend) * s;
-            (proj(vp), r)
-        })
-        .collect();
+    // Pass 3: True 3D per-pixel Z-Buffer surface shading across head, white-rimmed ears,
+    // russet torso & 3D espresso belly, 4 espresso legs, and 14-segment plush ringed tail!
+    let (head_mask, front_paws_mask) = if let Some(ref bm) = body_mask {
+        paint_red_panda_surface_3d(
+            pixmap,
+            pose,
+            cheek_l_w,
+            cheek_r_w,
+            origin,
+            s,
+            bm,
+            bx0,
+            by0,
+            bx1,
+            by1,
+        )
+    } else {
+        (None, None)
+    };
 
-    let mut draw_list: Vec<(f32, DrawItem)> = Vec::with_capacity(40);
+    // Pass 3b: Facial markings, tear stripes, eyes & nose clipped strictly by the Z-Buffer `head_mask`
+    // (automatically occluded when the curled ringed tail or raised front paws pass in front!)
+    draw_red_panda_face_details(pixmap, pose, origin, s, head_mask.as_ref().or(mask_ref));
 
-    for i in 0..4 {
-        let d = 0.5 * (spine_p[i].depth + spine_p[i + 1].depth);
-        draw_list.push((d, DrawItem::TorsoBack(i)));
-    }
-    for i in 0..5 {
-        // Draw dark espresso belly slightly ahead of mid-torso on front/side views so it cleanly links the dark legs,
-        // while staying behind the russet back on rear views!
-        let belly_bias = if pose.threat_blend > 0.25 { 0.8 } else { 1.4 };
-        draw_list.push((ventral_points[i].0.depth + belly_bias, DrawItem::BellyVentral(i)));
-    }
-    for i in 0..4 {
-        let (sh, kn, hk, pw, pt, _) = leg_proj[i];
-        let upper_d = 0.5 * (sh.depth + kn.depth);
-        let lower_d = if let Some(hk) = hk {
-            (kn.depth + hk.depth + pw.depth + pt.depth) * 0.25
-        } else {
-            (kn.depth + pw.depth + pt.depth) / 3.0
-        };
-        draw_list.push((upper_d, DrawItem::LegUpper(i)));
-        draw_list.push((lower_d, DrawItem::LegLower(i)));
-    }
-    for i in 0..13 {
-        // Slightly elevate foreground curled tail in Sleep so it wraps cleanly in front of the tummy/cheek
-        let sleep_bias = if pose.sleep_blend > 0.5 && i >= 3 { 3.5 } else { 0.25 };
-        let d = 0.5 * (tail_p[i].depth + tail_p[i + 1].depth) + sleep_bias;
-        draw_list.push((d, DrawItem::TailSeg(i)));
-    }
-    // Ears sit behind the head face on front/side views so they never paste over the cheek!
-    draw_list.push((ear_l_p[1].depth - 0.8, DrawItem::Ear(true)));
-    draw_list.push((ear_r_p[1].depth - 0.8, DrawItem::Ear(false)));
-    draw_list.push((head_p.depth + 1.2, DrawItem::Head));
-
-    draw_list.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-
+    // Pass 3c: Cute spread paw pads & toe beans when front paws are raised in Standing Threat,
+    // clipped strictly by the Z-Buffer `front_paws_mask`!
     let view_dir = Vec3::new(0.0, 22.0_f32.to_radians().sin(), 22.0_f32.to_radians().cos());
     let head_fwd = Vec3::new(1.0, 0.0, 0.0)
         .rotate_z(pose.head_pitch)
         .rotate_x(pose.head_roll)
         .rotate_y(pose.head_yaw);
-    let head_facing = head_fwd.dot(view_dir);
-
-    for &(_, item) in &draw_list {
-        match item {
-            DrawItem::TorsoBack(i) => {
-                let p0 = spine_p[i];
-                let p1 = spine_p[i + 1];
-                let r = 0.5 * (pose.spine_radii[i] + pose.spine_radii[i + 1]) * s;
-                stroke_line_masked(pixmap, p0.x, p0.y, p1.x, p1.y, r * 2.05, fur_russet(), mask_ref);
-                // Warm russet dorsal highlight on upper back
-                stroke_line_masked(
+    if head_fwd.dot(view_dir) > -0.15 {
+        let paw_mask_ref = front_paws_mask.as_ref().or(mask_ref);
+        for i in 0..2 {
+            let leg = &pose.legs[i];
+            if leg.pad_spread > 0.35 {
+                let (_, _, _, pw, pt, r) = leg_proj[i];
+                let pad_cx = lerp(pw.x, pt.x, 0.58);
+                let pad_cy = lerp(pw.y, pt.y, 0.58);
+                let ps = leg.pad_spread;
+                fill_ellipse_rot(
                     pixmap,
-                    p0.x,
-                    p0.y - r * 0.36,
-                    p1.x,
-                    p1.y - r * 0.36,
-                    r * 0.72,
-                    fur_light(),
-                    mask_ref,
+                    pad_cx,
+                    pad_cy + 0.5 * s,
+                    r * 0.52 * ps,
+                    r * 0.44 * ps,
+                    0.0,
+                    paw_pad(),
+                    paw_mask_ref,
                 );
-            }
-            DrawItem::BellyVentral(i) => {
-                if pose.sleep_blend > 0.65 && i < 3 {
-                    // Curled sleep exposes mostly the russet back & wrapped ringed tail
-                    continue;
-                }
-                let (vp, r) = ventral_points[i];
-                // Keep dark belly strictly along the lower underside on side/quadruped views
-                let rx = r * lerp(0.92, 0.96, pose.threat_blend);
-                let ry = r * lerp(0.68, 0.88, pose.threat_blend);
-                let y_off = lerp(r * 0.24, 0.0, pose.threat_blend);
-                fill_ellipse_rot(pixmap, vp.x, vp.y + y_off, rx, ry, 0.0, espresso(), mask_ref);
-                // Subtle soft charcoal sheen in center of chest/belly so dark fur has 3D volume
-                if i == 2 || i == 3 {
+                for k in -1..=1 {
+                    let ang = -PI * 0.5 + k as f32 * 0.58;
+                    let bx = pad_cx + ang.cos() * r * 0.72 * ps;
+                    let by = pad_cy + ang.sin() * r * 0.68 * ps;
                     fill_ellipse_rot(
                         pixmap,
-                        vp.x,
-                        vp.y + y_off - r * 0.06,
-                        rx * 0.50,
-                        ry * 0.44,
-                        0.0,
-                        espresso_soft(),
-                        mask_ref,
-                    );
-                }
-            }
-            DrawItem::LegUpper(i) => {
-                let (sh, kn, _, _, _, r) = leg_proj[i];
-                stroke_line_masked(pixmap, sh.x, sh.y, kn.x, kn.y, r * 2.25, espresso(), mask_ref);
-                stroke_line_masked(
-                    pixmap,
-                    sh.x,
-                    sh.y - 0.8 * s,
-                    kn.x,
-                    kn.y - 0.6 * s,
-                    r * 0.75,
-                    espresso_soft(),
-                    mask_ref,
-                );
-            }
-            DrawItem::LegLower(i) => {
-                let (_, kn, hk, pw, pt, r) = leg_proj[i];
-                let leg = &pose.legs[i];
-                if let Some(hk) = hk {
-                    stroke_line_masked(pixmap, kn.x, kn.y, hk.x, hk.y, r * 1.95, espresso(), mask_ref);
-                    stroke_line_masked(pixmap, hk.x, hk.y, pw.x, pw.y, r * 1.95, espresso(), mask_ref);
-                } else {
-                    stroke_line_masked(pixmap, kn.x, kn.y, pw.x, pw.y, r * 1.98, espresso(), mask_ref);
-                }
-                let paw_w = r * (2.05 + leg.pad_spread * 0.45);
-                stroke_line_masked(pixmap, pw.x, pw.y, pt.x, pt.y, paw_w, espresso(), mask_ref);
-
-                // Cute spread paw pads & toe beans when front paws are raised high in Standing Threat!
-                if leg.pad_spread > 0.35 && head_facing > -0.15 {
-                    let pad_cx = lerp(pw.x, pt.x, 0.58);
-                    let pad_cy = lerp(pw.y, pt.y, 0.58);
-                    let ps = leg.pad_spread;
-                    fill_ellipse_rot(
-                        pixmap,
-                        pad_cx,
-                        pad_cy + 0.5 * s,
-                        r * 0.52 * ps,
-                        r * 0.44 * ps,
-                        0.0,
+                        bx,
+                        by,
+                        r * 0.22 * ps,
+                        r * 0.25 * ps,
+                        k as f32 * 0.3,
                         paw_pad(),
-                        mask_ref,
+                        paw_mask_ref,
                     );
-                    // 3 cute little spread toe beans above the main palm pad
-                    for k in -1..=1 {
-                        let ang = -PI * 0.5 + k as f32 * 0.58;
-                        let bx = pad_cx + ang.cos() * r * 0.72 * ps;
-                        let by = pad_cy + ang.sin() * r * 0.68 * ps;
-                        fill_ellipse_rot(
-                            pixmap,
-                            bx,
-                            by,
-                            r * 0.22 * ps,
-                            r * 0.25 * ps,
-                            k as f32 * 0.3,
-                            paw_pad(),
-                            mask_ref,
-                        );
-                    }
                 }
-            }
-            DrawItem::TailSeg(i) => {
-                draw_tail_ring_segment(pixmap, &tail_p, i, s, mask_ref);
-            }
-            DrawItem::Ear(is_left) => {
-                let ear = if is_left { &ear_l_p } else { &ear_r_p };
-                draw_red_panda_ear(pixmap, ear, &pose.ear_radii, head_facing, s, mask_ref);
-            }
-            DrawItem::Head => {
-                draw_red_panda_head(
-                    pixmap,
-                    pose,
-                    head_p,
-                    cheek_lp,
-                    cheek_rp,
-                    head_facing,
-                    origin,
-                    s,
-                    mask_ref,
-                );
             }
         }
     }
 
     // Pass 4: Crisp solid dark outer ink contour AFTER all clipped markings
-    // (guarantees razor-sharp sticker contrast on BOTH pure white AND dark charcoal desktops!)
     if let Some(ref bp) = body_path {
         let mut ink = Paint::default();
         ink.set_color(ink_outline());
@@ -554,214 +425,22 @@ pub fn render_red_panda(pixmap: &mut Pixmap, pose: &RedPandaRigPose, scale: f32,
         pixmap.stroke_path(bp, &ink, &ink_st, Transform::identity(), None);
     }
 
-    // Pass 5: Subtle internal 3D depth separation rims (head over chest & foreground ringed tail over torso)
-    draw_internal_depth_rims(pixmap, pose, &spine_p, head_p, &tail_p, s, mask_ref);
-
-    // Pass 6: Comic FX (Standing Threat sparks & `!`, Swipe impact, Sleep Zzz, Chirp, Loading)
+    // Pass 5: Comic FX (Standing Threat sparks & `!`, Swipe impact, Sleep Zzz, Chirp, Loading)
     draw_fx(pixmap, pose, &spine_p, head_p, &leg_proj, origin, s);
 
-    // Pass 7: Optional skeleton bones debug overlay
+    // Pass 6: Optional skeleton bones debug overlay
     if show_bones {
         draw_bones_overlay(pixmap, pose, &spine_p, head_p, &ear_l_p, &ear_r_p, &tail_p, origin, s);
     }
 }
 
-fn draw_tail_ring_segment(
-    pixmap: &mut Pixmap,
-    tail_p: &[Projected],
-    i: usize,
-    s: f32,
-    mask: Option<&Mask>,
-) {
-    let p0 = tail_p[i];
-    let p1 = tail_p[i + 1];
-    let f0 = i as f32 / 13.0;
-    let f1 = (i + 1) as f32 / 13.0;
-    let r = 0.5 * (tail_radius_at(f0, s) + tail_radius_at(f1, s));
-
-    // Iconic smooth alternating russet-orange & warm cream-ochre rings + bold dark espresso tip!
-    let (main_col, shade_col) = match i {
-        0 | 1 => (fur_russet(), fur_deep()),
-        2 | 4 | 6 | 8 | 10 => (cream_ring(), cream_shade()),
-        3 | 5 | 7 | 9 => (fur_russet(), fur_deep()),
-        _ => (espresso(), espresso()), // Segments 11 & 12: bold plush dark espresso tip!
-    };
-
-    let mx = 0.5 * (p0.x + p1.x);
-    let my = 0.5 * (p0.y + p1.y);
-    let dx = p1.x - p0.x;
-    let dy = p1.y - p0.y;
-    let seg_len = dx.hypot(dy).max(1.5 * s);
-    let ang = dy.atan2(dx);
-
-    // Draw plush banded ring ellipse perpendicular to tail direction
-    let band_thick = (seg_len * 0.72).max(r * 0.52);
-    fill_ellipse_rot(pixmap, mx, my, band_thick, r * 1.06, ang, main_col, mask);
-
-    // Soft cylindrical shading on the lower side of the plush ring
-    let nx = -dy / seg_len;
-    let ny = dx / seg_len;
-    let (sdx, sdy) = if ny > 0.0 { (nx, ny) } else { (-nx, -ny) };
-    fill_ellipse_rot(
-        pixmap,
-        mx + sdx * r * 0.42,
-        my + sdy * r * 0.42,
-        band_thick * 0.85,
-        r * 0.46,
-        ang,
-        shade_col,
-        mask,
-    );
-
-    // Plush rounded dark espresso tip cap at the final node
-    if i == 12 {
-        fill_ellipse_rot(
-            pixmap,
-            p1.x,
-            p1.y,
-            tail_radius_at(1.0, s) * 1.06,
-            tail_radius_at(1.0, s) * 1.06,
-            0.0,
-            espresso(),
-            mask,
-        );
-    }
-}
-
-fn draw_red_panda_ear(
-    pixmap: &mut Pixmap,
-    ear: &[Projected],
-    ear_radii: &[f32; 3],
-    head_facing: f32,
-    s: f32,
-    mask: Option<&Mask>,
-) {
-    // Crisp warm-white outer ear rim (iconic white-rimmed round fluffy red panda ears!)
-    // Concentrated along the upper ear margin so the lower base blends organically into the russet head.
-    let w_top = (ear_radii[1] + ear_radii[2]) * s * 1.04;
-    stroke_line_masked(pixmap, ear[1].x, ear[1].y, ear[2].x, ear[2].y, w_top, white_face(), mask);
-    fill_ellipse_rot(
-        pixmap,
-        ear[2].x,
-        ear[2].y,
-        ear_radii[2] * s * 1.04,
-        ear_radii[2] * s * 1.04,
-        0.0,
-        white_face(),
-        mask,
-    );
-    // Soft russet lower base so the ear grows seamlessly from the skull (never a floating donut!)
-    let w_base = (ear_radii[0] + ear_radii[1]) * s * 1.02;
-    stroke_line_masked(pixmap, ear[0].x, ear[0].y, ear[1].x, ear[1].y, w_base, fur_russet(), mask);
-
-    let cx = lerp(ear[1].x, ear[2].x, 0.40);
-    let cy = lerp(ear[1].y, ear[2].y, 0.40);
-    let ang = (ear[2].y - ear[0].y).atan2(ear[2].x - ear[0].x);
-    if head_facing < 0.18 {
-        // Side & rear views: dark espresso-brown outer ear back inside the crisp white upper rim!
-        fill_ellipse_rot(
-            pixmap,
-            cx,
-            cy + 0.5 * s,
-            ear_radii[1] * 0.80 * s,
-            ear_radii[1] * 0.64 * s,
-            ang,
-            espresso(),
-            mask,
-        );
-        // Smooth russet fur transition across the lower ear base
-        fill_ellipse_rot(
-            pixmap,
-            ear[0].x,
-            ear[0].y + 0.8 * s,
-            ear_radii[0] * 0.85 * s,
-            ear_radii[0] * 0.72 * s,
-            0.0,
-            fur_russet(),
-            mask,
-        );
-    } else {
-        // Front / 3/4 view: warm cocoa-espresso inner hollow + fluffy russet-white base tuft!
-        let inner_col = Color::from_rgba8(64, 38, 32, 255);
-        fill_ellipse_rot(
-            pixmap,
-            cx,
-            cy + 0.3 * s,
-            ear_radii[1] * 0.62 * s,
-            ear_radii[1] * 0.50 * s,
-            ang,
-            inner_col,
-            mask,
-        );
-        fill_ellipse_rot(
-            pixmap,
-            ear[1].x,
-            ear[1].y + 0.9 * s,
-            ear_radii[0] * 0.48 * s,
-            ear_radii[0] * 0.34 * s,
-            ang,
-            white_face(),
-            mask,
-        );
-        fill_ellipse_rot(
-            pixmap,
-            ear[0].x,
-            ear[0].y + 1.0 * s,
-            ear_radii[0] * 0.78 * s,
-            ear_radii[0] * 0.62 * s,
-            0.0,
-            fur_russet(),
-            mask,
-        );
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn draw_red_panda_head(
+fn draw_red_panda_face_details(
     pixmap: &mut Pixmap,
     pose: &RedPandaRigPose,
-    head_p: Projected,
-    cheek_lp: Projected,
-    cheek_rp: Projected,
-    head_facing: f32,
     origin: Vec2,
     s: f32,
     mask: Option<&Mask>,
 ) {
-    let hrx = pose.head_rx * s;
-    let hry = pose.head_ry * s;
-
-    // 1. Base rich russet-cinnamon head dome + fluffy cheek base
-    fill_ellipse_rot(pixmap, head_p.x, head_p.y, hrx * 1.04, hry * 1.04, 0.0, fur_russet(), mask);
-    fill_ellipse_rot(pixmap, cheek_lp.x, cheek_lp.y, 7.6 * s, 7.0 * s, 0.0, fur_russet(), mask);
-    fill_ellipse_rot(pixmap, cheek_rp.x, cheek_rp.y, 7.6 * s, 7.0 * s, 0.0, fur_russet(), mask);
-
-    // Warm russet forehead/crown glow
-    fill_ellipse_rot(
-        pixmap,
-        head_p.x,
-        head_p.y - hry * 0.34,
-        hrx * 0.68,
-        hry * 0.46,
-        0.0,
-        fur_light(),
-        mask,
-    );
-
-    // Soft russet-chestnut nape shade when viewed from behind
-    if head_facing < -0.05 {
-        fill_ellipse_rot(
-            pixmap,
-            head_p.x,
-            head_p.y + hry * 0.45,
-            hrx * 0.72,
-            hry * 0.42,
-            0.0,
-            fur_deep(),
-            mask,
-        );
-    }
-
     let view_dir = Vec3::new(0.0, 22.0_f32.to_radians().sin(), 22.0_f32.to_radians().cos());
 
     // Helper: projects a 3D spherical coordinate (az, el) onto the head surface.
@@ -1008,65 +687,6 @@ fn draw_red_panda_head(
                 eye_dark(),
                 mask,
             );
-        }
-    }
-}
-
-fn draw_internal_depth_rims(
-    pixmap: &mut Pixmap,
-    pose: &RedPandaRigPose,
-    spine_p: &[Projected],
-    head_p: Projected,
-    tail_p: &[Projected],
-    s: f32,
-    mask: Option<&Mask>,
-) {
-    let rim_w = 0.95 * s;
-    let rim_col = Color::from_rgba8(42, 26, 22, 130);
-
-    // Subtle separation arc right below the lower jaw/chin edge where head overlaps chest (never across the face!)
-    if head_p.depth > spine_p[3].depth + 2.5 && pose.sleep_blend < 0.65 && pose.threat_blend < 0.35 {
-        let rx = pose.head_rx * s * 0.78;
-        let ry = pose.head_ry * s * 1.06;
-        let pt = |a: f32| (head_p.x + a.cos() * rx, head_p.y + a.sin() * ry);
-        stroke_quad_masked(pixmap, pt(1.05), pt(PI * 0.5), pt(PI - 1.05), rim_w * 0.85, rim_col, mask);
-    }
-
-    // Subtle foreground ringed tail separation contour when tail passes IN FRONT of torso (3/4 back or curled sleep)
-    let mid_depth = spine_p[1].depth.min(spine_p[2].depth);
-    for i in 2..tail_p.len() - 1 {
-        let p_prev = tail_p[i - 1];
-        let p_curr = tail_p[i];
-        let p_next = tail_p[i + 1];
-        if p_curr.depth > mid_depth + 1.8 {
-            let near_body = ((p_curr.x - spine_p[1].x).hypot(p_curr.y - spine_p[1].y) < 30.0 * s)
-                || ((p_curr.x - spine_p[2].x).hypot(p_curr.y - spine_p[2].y) < 30.0 * s)
-                || ((p_curr.x - head_p.x).hypot(p_curr.y - head_p.y) < 26.0 * s);
-            if near_body {
-                let tx = p_next.x - p_prev.x;
-                let ty = p_next.y - p_prev.y;
-                let tlen = tx.hypot(ty).max(1.0);
-                let nx = -ty / tlen;
-                let ny = tx / tlen;
-                let f = i as f32 / 13.0;
-                let tr = tail_radius_at(f, s) * 0.96;
-                // Outline upper edge of foreground tail against body
-                let (ox, oy) = if ny < 0.0 {
-                    (nx * tr, ny * tr)
-                } else {
-                    (-nx * tr, -ny * tr)
-                };
-                stroke_line_masked(
-                    pixmap,
-                    p_prev.x + ox,
-                    p_prev.y + oy,
-                    p_curr.x + ox,
-                    p_curr.y + oy,
-                    rim_w * 0.95,
-                    rim_col,
-                    mask,
-                );
-            }
         }
     }
 }

@@ -164,7 +164,7 @@ impl RedPandaController {
 
     pub fn on_left_down(&mut self) {
         self.left_down = true;
-        self.idle_timer = 0.0;
+        self.on_click(PawSide::Left);
     }
 
     pub fn on_left_up(&mut self) {
@@ -220,7 +220,9 @@ impl RedPandaController {
             duration: if loud { 0.95 } else { 0.72 },
             loud,
         };
-        self.pending_sound = Some(SoundCue::Chirp);
+        if loud {
+            self.pending_sound = Some(SoundCue::Chirp);
+        }
     }
 
     pub fn set_system_loading(&mut self, loading: bool) {

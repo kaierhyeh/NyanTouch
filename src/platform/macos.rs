@@ -909,9 +909,19 @@ unsafe fn tick_state(st: &mut MacAppState) {
                     msg1_void(st.overlay_win, sel(b"orderOut:\0"), null_mut());
                     msg1_void(st.dot_win, sel(b"orderOut:\0"), null_mut());
                 } else {
+                    let cur = poll_cursor_top_left();
+                    st.last_cursor = cur;
+                    st.pet.active_mut().on_mouse_move(cur);
                     st.last_tick = Instant::now();
                     msg0_void(st.overlay_win, sel(b"orderFrontRegardless\0"));
                     if st.pet.active().show_dot() {
+                        set_window_top_left(
+                            st.dot_win,
+                            cur.x as f64 - DOT_SIZE as f64 * 0.5,
+                            cur.y as f64 - DOT_SIZE as f64 * 0.5,
+                            DOT_SIZE as f64,
+                            DOT_SIZE as f64,
+                        );
                         msg0_void(st.dot_win, sel(b"orderFrontRegardless\0"));
                     }
                 }
@@ -1032,6 +1042,13 @@ unsafe fn tick_state(st: &mut MacAppState) {
                     }
                     if fx.dot_visibility_changed {
                         if st.pet.active().show_dot() && !st.pet.active().paused() {
+                            set_window_top_left(
+                                st.dot_win,
+                                st.last_cursor.x as f64 - DOT_SIZE as f64 * 0.5,
+                                st.last_cursor.y as f64 - DOT_SIZE as f64 * 0.5,
+                                DOT_SIZE as f64,
+                                DOT_SIZE as f64,
+                            );
                             msg0_void(st.dot_win, sel(b"orderFrontRegardless\0"));
                         } else {
                             msg1_void(st.dot_win, sel(b"orderOut:\0"), null_mut());

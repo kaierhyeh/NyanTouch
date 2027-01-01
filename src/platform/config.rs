@@ -58,7 +58,7 @@ fn fmt_rgb(rgb: [u8; 3]) -> String {
 
 fn parse_rgb(s: &str) -> Option<[u8; 3]> {
     let s = s.trim().trim_start_matches('#');
-    if s.len() != 6 {
+    if s.len() != 6 || !s.is_ascii() {
         return None;
     }
     let r = u8::from_str_radix(&s[0..2], 16).ok()?;
@@ -390,5 +390,25 @@ pub(super) fn save_settings(cfg: &SavedSettings) {
 pub(super) fn delete_settings() {
     if let Some(path) = config_path() {
         let _ = fs::remove_file(path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::smoothstep;
+
+    #[test]
+    fn parse_rgb_handles_malformed_utf8_and_valid_hex() {
+        assert_eq!(parse_rgb("#FF8020"), Some([0xFF, 0x80, 0x20]));
+        assert_eq!(parse_rgb("00aabb"), Some([0x00, 0xAA, 0xBB]));
+        // 6-byte UTF-8 CJK string must return None instead of panicking on slice boundary!
+        assert_eq!(parse_rgb("貓咪"), None);
+        assert_eq!(parse_rgb("#貓咪"), None);
+        assert_eq!(parse_rgb("ZZZZZZ"), None);
+        // smoothstep with identical edges must never yield NaN
+        assert_eq!(smoothstep(1.0, 1.0, 1.0), 1.0);
+        assert_eq!(smoothstep(1.0, 1.0, 0.5), 0.0);
+        assert!(smoothstep(0.0, 0.0, 0.0).is_finite());
     }
 }

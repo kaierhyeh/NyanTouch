@@ -1,8 +1,14 @@
+use std::cell::RefCell;
+
 use tiny_skia::{Color, FillRule, Paint, Pixmap, Transform};
 
 use crate::math::{project, Vec2, Vec3, ELEVATION_RAD};
 
 use super::sdf::{fill_ellipse_rot, marching_squares_path, smin, TaperCapsule};
+
+thread_local! {
+    static SHADOW_FIELD: RefCell<Vec<f32>> = const { RefCell::new(Vec::new()) };
+}
 
 /// Subtle overhead-left-front light direction shared by all species for cohesive desktop shadows.
 pub(crate) const SHADOW_LIGHT_DX: f32 = 0.25;
@@ -29,7 +35,8 @@ pub(crate) fn draw_dynamic_planar_shadow(
     s: f32,
     hop_fade: f32,
 ) {
-    if capsules_xz.is_empty() {
+    let fade = hop_fade.clamp(0.0, 1.10);
+    if capsules_xz.is_empty() || fade <= 0.01 {
         return;
     }
 
@@ -54,24 +61,8 @@ pub(crate) fn draw_dynamic_planar_shadow(
     let gw = (((x1 - x0) / step).ceil() as usize + 2).max(4);
     let gh = (((z1 - z0) / step).ceil() as usize + 2).max(4);
 
-    let mut field = vec![1000.0_f32; gw * gh];
-    for gy in 0..gh {
-        let pz = z0 + gy as f32 * step;
-        let row = gy * gw;
-        for gx in 0..gw {
-            let px = x0 + gx as f32 * step;
-            let mut d = 1000.0_f32;
-            for c in capsules_xz {
-                d = smin(d, c.dist(px, pz), 6.0);
-            }
-            field[row + gx] = d;
-        }
-    }
-
     let sin_e = ELEVATION_RAD.sin();
     let shadow_xf = Transform::from_scale(s, s * sin_e).post_translate(origin.x, origin.y + 3.2 * s);
-    let fade = hop_fade.clamp(0.55, 1.10);
-
     let bands: [(f32, f32); 6] = [
         (13.5, 0.015),
         (9.5, 0.020),
@@ -80,15 +71,38 @@ pub(crate) fn draw_dynamic_planar_shadow(
         (0.5, 0.033),
         (-2.2, 0.035),
     ];
-    for &(iso, base_a) in &bands {
-        if let Some(path) = marching_squares_path(&field, gw, gh, x0, z0, step, iso) {
-            let mut paint = Paint::default();
-            let a = (base_a * fade).clamp(0.0, 1.0);
-            paint.set_color(Color::from_rgba(0.0, 0.0, 0.0, a).unwrap_or(Color::TRANSPARENT));
-            paint.anti_alias = true;
-            pixmap.fill_path(&path, &paint, FillRule::Winding, shadow_xf, None);
+
+    SHADOW_FIELD.with(|cell| {
+        let mut field = cell.borrow_mut();
+        field.clear();
+        field.resize(gw * gh, 1000.0_f32);
+
+        // Lossless exact pruning: `smin(d, c_dist, 6.0) == d` whenever `c_dist >= d + 6.0`!
+        for gy in 0..gh {
+            let pz = z0 + gy as f32 * step;
+            let row = gy * gw;
+            for gx in 0..gw {
+                let px = x0 + gx as f32 * step;
+                let mut d = 1000.0_f32;
+                for c in capsules_xz {
+                    if c.dist_lb(px, pz) < d + 6.0 {
+                        d = smin(d, c.dist(px, pz), 6.0);
+                    }
+                }
+                field[row + gx] = d;
+            }
         }
-    }
+
+        for &(iso, base_a) in &bands {
+            if let Some(path) = marching_squares_path(&field, gw, gh, x0, z0, step, iso) {
+                let mut paint = Paint::default();
+                let a = (base_a * fade).clamp(0.0, 1.0);
+                paint.set_color(Color::from_rgba(0.0, 0.0, 0.0, a).unwrap_or(Color::TRANSPARENT));
+                paint.anti_alias = true;
+                pixmap.fill_path(&path, &paint, FillRule::Winding, shadow_xf, None);
+            }
+        }
+    });
 
     for &(wp, strength) in contact_spots {
         if strength <= 0.01 {

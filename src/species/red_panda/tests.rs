@@ -50,13 +50,19 @@ fn red_panda_trait_object_safety_and_behaviors() {
 
     pet.on_mouse_move(start.add(Vec2::new(60.0, 20.0)));
     pet.on_left_down();
+    assert_eq!(pet.take_sound_cue(), Some(crate::species::SoundCue::PawTap));
     pet.update(0.016);
     pet.on_left_up();
     pet.on_click(PawSide::Left);
     pet.update(0.016);
     pet.on_wheel(120);
     pet.update(0.016);
+    // Muted volume change must not emit sound; unmuted emits Chirp
+    let _ = pet.take_sound_cue();
+    pet.on_volume_key(false);
+    assert_eq!(pet.take_sound_cue(), None);
     pet.on_volume_key(true);
+    assert_eq!(pet.take_sound_cue(), Some(crate::species::SoundCue::Chirp));
     pet.update(0.016);
     pet.set_system_loading(true);
     pet.update(0.016);

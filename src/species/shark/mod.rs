@@ -1,4 +1,5 @@
 mod controller;
+mod pose;
 mod render;
 #[cfg(test)]
 mod tests;
@@ -110,10 +111,14 @@ pub enum SharkState {
 #[derive(Clone, Copy, Debug)]
 pub struct SharkRipple {
     pub world_xz: Vec2,
-    /// Normalized horizontal travel direction in world XZ when spawned (drives V-shaped bow wake).
+    /// Normalized horizontal travel direction in world XZ when spawned.
     pub dir_xz: Vec2,
     pub progress: f32,
     pub alpha: f32,
+    /// Fixed spawn-time hash seed for asymmetric, non-jittering droplet trajectories.
+    pub seed: u32,
+    /// Normalized turning yaw rate (`-1.0..=1.0`) at spawn for centrifugal outer-side spray bias.
+    pub turn_bias: f32,
 }
 
 /// Complete evaluated 3D shark rig pose ready for 2.5D SDF + Marching Squares rendering.
@@ -219,7 +224,7 @@ impl CompanionSpecies for SharkController {
     }
 
     fn set_scale(&mut self, scale: f32) {
-        self.scale = scale.clamp(0.20, 15.0);
+        self.scale = scale.clamp(crate::ui::SCALE_CUSTOM_MIN, crate::ui::SCALE_CUSTOM_MAX);
     }
 
     fn paused(&self) -> bool {

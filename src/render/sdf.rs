@@ -16,6 +16,18 @@ pub(crate) struct TaperCapsule {
 }
 
 impl TaperCapsule {
+    /// Ultra-fast exact lower bound (`<= self.dist(px, py)`) using L∞ box distance (zero `sqrt`).
+    #[inline]
+    pub fn dist_lb(&self, px: f32, py: f32) -> f32 {
+        let min_x = self.ax.min(self.bx);
+        let max_x = self.ax.max(self.bx);
+        let min_y = self.ay.min(self.by);
+        let max_y = self.ay.max(self.by);
+        let dx = (min_x - px).max(px - max_x).max(0.0);
+        let dy = (min_y - py).max(py - max_y).max(0.0);
+        dx.max(dy) - self.ra.max(self.rb)
+    }
+
     #[inline]
     pub fn dist(&self, px: f32, py: f32) -> f32 {
         let pax = px - self.ax;
@@ -176,6 +188,17 @@ impl SplineFinPrim {
     }
 
     #[inline]
+    pub fn dist_bounded(&self, px: f32, py: f32, limit: f32) -> f32 {
+        let max_r = self.root_r.max(self.tip_r);
+        let dx = (self.min_x - px).max(px - self.max_x).max(0.0);
+        let dy = (self.min_y - py).max(py - self.max_y).max(0.0);
+        if dx.max(dy) - max_r >= limit {
+            return 1000.0;
+        }
+        self.dist(px, py)
+    }
+
+    #[inline]
     pub fn dist(&self, px: f32, py: f32) -> f32 {
         let pad = self.root_r.max(self.tip_r) + 12.0;
         if px < self.min_x - pad
@@ -325,12 +348,22 @@ pub(crate) fn marching_squares_path(
         ((p.0 * 16.0).round() as i32, (p.1 * 16.0).round() as i32)
     };
 
-    let mut next_map: HashMap<(i32, i32), Vec<usize>> = HashMap::with_capacity(segs.len());
+    // Inline 4-slot adjacency table eliminates hundreds of per-segment heap `Vec<usize>` allocations
+    // while cleanly handling 3-way & 4-way quantized vertex coincidences at razor-sharp fin tips!
+    let mut next_map: HashMap<(i32, i32), [u32; 4]> = HashMap::with_capacity(segs.len());
     for (idx, &(a, _)) in segs.iter().enumerate() {
-        next_map.entry(quant(a)).or_default().push(idx);
+        let entry = next_map.entry(quant(a)).or_insert([u32::MAX; 4]);
+        for slot in entry.iter_mut() {
+            if *slot == u32::MAX {
+                *slot = idx as u32;
+                break;
+            }
+        }
     }
 
     let mut used = vec![false; segs.len()];
+    let mut poly: Vec<(f32, f32)> = Vec::with_capacity(256);
+    let mut next_poly: Vec<(f32, f32)> = Vec::with_capacity(256);
     let mut pb = PathBuilder::new();
     let mut any_loop = false;
 
@@ -340,15 +373,17 @@ pub(crate) fn marching_squares_path(
         }
         used[start_idx] = true;
         let (p_start, mut cur) = segs[start_idx];
-        let mut poly = vec![p_start, cur];
+        poly.clear();
+        poly.push(p_start);
+        poly.push(cur);
 
         loop {
             let key = quant(cur);
             let mut found = None;
-            if let Some(list) = next_map.get(&key) {
-                for &cand in list {
-                    if !used[cand] {
-                        found = Some(cand);
+            if let Some(&slots) = next_map.get(&key) {
+                for &s_idx in &slots {
+                    if s_idx != u32::MAX && !used[s_idx as usize] {
+                        found = Some(s_idx as usize);
                         break;
                     }
                 }
@@ -385,7 +420,7 @@ pub(crate) fn marching_squares_path(
 
         for _ in 0..2 {
             let n = poly.len();
-            let mut next_poly = Vec::with_capacity(n);
+            next_poly.clear();
             for i in 0..n {
                 let prev = poly[(i + n - 1) % n];
                 let curr = poly[i];
@@ -395,7 +430,7 @@ pub(crate) fn marching_squares_path(
                     0.25 * prev.1 + 0.5 * curr.1 + 0.25 * next.1,
                 ));
             }
-            poly = next_poly;
+            std::mem::swap(&mut poly, &mut next_poly);
         }
 
         let n = poly.len();

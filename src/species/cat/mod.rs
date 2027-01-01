@@ -60,7 +60,7 @@ impl CompanionSpecies for CatController {
     }
 
     fn set_scale(&mut self, scale: f32) {
-        self.scale = scale.clamp(0.20, 15.0);
+        self.scale = scale.clamp(crate::ui::SCALE_CUSTOM_MIN, crate::ui::SCALE_CUSTOM_MAX);
     }
 
     fn paused(&self) -> bool {

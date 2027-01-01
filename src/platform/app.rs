@@ -137,12 +137,14 @@ impl ActivePet {
             SpeciesKind::Cat => {
                 self.other = None;
                 self.cat.pos = cursor.add(Vec2::new(-54.0, -16.0));
+                self.cat.vel = Vec2::default();
                 self.cat.cursor = cursor;
                 self.cat.scale = scale;
                 self.cat.paused = paused;
                 self.cat.show_dot = show_dot;
                 self.cat.show_bones = show_bones;
                 self.cat.set_system_loading(manual_loading);
+                self.cat.on_mouse_move(cursor);
             }
             SpeciesKind::Shark => {
                 let mut s = SharkController::new(cursor);
@@ -346,8 +348,9 @@ pub(super) fn handle_panel_down(
             fx.panel_dirty = true;
         }
         PanelTarget::SizeReset => {
-            if (pet.active().scale() - SCALE_LARGE).abs() >= 0.025 {
-                panel.cancel_size_edit();
+            let was_editing = panel.editing_size;
+            panel.cancel_size_edit();
+            if was_editing || (pet.active().scale() - SCALE_LARGE).abs() >= 0.025 {
                 pet.active_mut().set_scale(SCALE_LARGE);
                 sync_panel_state(panel, pet, sound_bank.enabled, *manual_loading);
                 save_panel_settings(panel);

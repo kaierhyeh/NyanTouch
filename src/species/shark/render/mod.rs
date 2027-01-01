@@ -1,21 +1,27 @@
 mod face;
 mod fx;
-mod markings;
+mod surface3d;
+
+use std::cell::RefCell;
 
 use tiny_skia::{
     Color, FillRule, LineCap, LineJoin, Mask, Paint, PathBuilder, Pixmap, Stroke, Transform,
 };
 
-use crate::math::{lerp, project, Projected, Vec2, Vec3, ELEVATION_RAD};
+use crate::math::{lerp, project, smoothstep, Projected, Vec2, Vec3, ELEVATION_RAD};
 use crate::render::sdf::{
     fill_circle, fill_ellipse_rot, marching_squares_path, smin, stroke_ellipse_rot,
     stroke_quad_masked, SplineFinPrim, TaperCapsule,
 };
 use crate::render::shadow::{draw_dynamic_planar_shadow, project_to_floor};
 
+thread_local! {
+    static SHARK_SDF_FIELDS: RefCell<(Vec<f32>, Vec<f32>)> = const { RefCell::new((Vec::new(), Vec::new())) };
+}
+
 use self::face::draw_shark_face_and_gills;
 use self::fx::{draw_shark_bones_overlay, draw_shark_fx, draw_water_ripples, draw_waterline_foam};
-use self::markings::{draw_belly_and_shading, draw_fin_depth_rims};
+use self::surface3d::{draw_fin_depth_rims, paint_shark_surface_3d};
 use super::{SharkRigPose, SharkVariant};
 
 /// Shark signature color palette: crisp die-cut sticker contrast on BOTH white & dark desktops.
@@ -138,7 +144,12 @@ pub(super) fn view_dir() -> Vec3 {
 }
 
 /// Projects the 3D shark skeleton onto floor XZ capsules and draws the shared dynamic planar shadow.
+/// Smoothly fades out and skips all 6 shadow bands once submerged underwater (`pose.submerge >= 0.88`).
 fn draw_shark_dynamic_shadow(pixmap: &mut Pixmap, pose: &SharkRigPose, origin: Vec2, s: f32) {
+    let sub_fade = 1.0 - smoothstep(0.20, 0.88, pose.submerge);
+    if sub_fade <= 0.01 {
+        return;
+    }
     let mut caps: Vec<TaperCapsule> = Vec::with_capacity(26);
 
     for i in 0..pose.spine_smooth.len() - 1 {
@@ -217,25 +228,7 @@ fn draw_shark_dynamic_shadow(pixmap: &mut Pixmap, pose: &SharkRigPose, origin: V
         rb: 1.8 * att_t(h4),
     });
 
-    draw_dynamic_planar_shadow(pixmap, &caps, &[], origin, s, pose.shadow_scale);
-}
-
-
-/// Samples an interpolated 3D position, radius, and progressive roll angle along the 8-node spine (`t` in `0.0..=7.0`).
-pub(super) fn sample_spine_roll(pose: &SharkRigPose, t: f32) -> (Vec3, f32, f32) {
-    let clamped = t.clamp(0.0, 7.0);
-    let idx = (clamped.floor() as usize).min(6);
-    let frac = clamped - idx as f32;
-    let p = pose.spine[idx].lerp(pose.spine[idx + 1], frac);
-    let r = lerp(pose.spine_radii[idx], pose.spine_radii[idx + 1], frac);
-    let roll = lerp(pose.spine_rolls[idx], pose.spine_rolls[idx + 1], frac);
-    (p, r, roll)
-}
-
-/// Samples an interpolated 3D position and radius along the 8-node spine (`t` in `0.0..=7.0`).
-pub(super) fn sample_spine(pose: &SharkRigPose, t: f32) -> (Vec3, f32) {
-    let (p, r, _) = sample_spine_roll(pose, t);
-    (p, r)
+    draw_dynamic_planar_shadow(pixmap, &caps, &[], origin, s, pose.shadow_scale * sub_fade);
 }
 
 /// Renders the 2.5D die-cut sticker Shark onto `pixmap` (320×320 canvas convention).
@@ -403,9 +396,21 @@ pub fn render_shark(pixmap: &mut Pixmap, pose: &SharkRigPose, scale: f32, show_b
     let cu_trail = lerp2(lerp2(c2, c5, 0.54), c1, 0.28);
     let cl_lead = lerp2(lerp2(c0, c4, 0.50), c3, 0.76);
     let cl_trail = lerp2(lerp2(c4, c5, 0.54), c3, 0.28);
-    let caudal_root_u = if pose.variant == SharkVariant::Classic { 2.75 * s } else { 1.35 * s };
-    let caudal_root_l = if pose.variant == SharkVariant::Classic { 2.55 * s } else { 1.30 * s };
-    let caudal_tip_r = if pose.variant == SharkVariant::Classic { 0.72 * s } else { 0.56 * s };
+    let caudal_root_u = match pose.variant {
+        SharkVariant::Classic => 2.75 * s,
+        SharkVariant::Orca => 2.10 * s,
+        _ => 1.35 * s,
+    };
+    let caudal_root_l = match pose.variant {
+        SharkVariant::Classic => 2.55 * s,
+        SharkVariant::Orca => 2.10 * s,
+        _ => 1.30 * s,
+    };
+    let caudal_tip_r = match pose.variant {
+        SharkVariant::Orca => 0.85 * s,
+        SharkVariant::Classic => 0.72 * s,
+        _ => 0.56 * s,
+    };
     let caudal_fins = [
         SplineFinPrim::new(c0, cu_lead, c2, cu_trail, c5, caudal_root_u, caudal_tip_r),
         SplineFinPrim::new(c0, cl_lead, c4, cl_trail, c5, caudal_root_l, caudal_tip_r),
@@ -437,8 +442,10 @@ pub fn render_shark(pixmap: &mut Pixmap, pose: &SharkRigPose, scale: f32, show_b
     let bx1 = (max_x + pad).min(w).ceil();
     let by1 = (max_y + pad).min(h).ceil();
 
-    // Crisp adaptive grid step (`1.4 px` at normal scale -> razor-smooth blade fin silhouettes!)
-    let step = (1.4 * (scale / 1.45).max(1.0)).clamp(1.4, 12.0);
+    // Crisp adaptive grid step (`1.4 px` at normal scale -> razor-smooth blade fin silhouettes!).
+    // Accounts for `variant_scale` so WhaleShark uses the exact same relative resolution as the other 3 sharks.
+    let eff_scale = scale * variant_scale;
+    let step = (1.4 * (eff_scale / 1.45).max(1.0)).clamp(1.4, 12.0);
     let gw = (((bx1 - bx0) / step).ceil() as usize + 2).max(4);
     let gh = (((by1 - by0) / step).ceil() as usize + 2).max(4);
 
@@ -464,61 +471,205 @@ pub fn render_shark(pixmap: &mut Pixmap, pose: &SharkRigPose, scale: f32, show_b
     let clip_y = lerp(max_y + 18.0 * s, water_screen_y, pose.submerge.powf(0.75));
     let k_water = 1.6 * s;
 
-    // Smooth natural torpedo silhouette for Classic Blue Shark (no artificial chin-cut notch!)
-    let mut field = vec![1000.0_f32; gw * gh];
-    for gy in 0..gh {
-        let py = by0 + gy as f32 * step;
-        let row = gy * gw;
-        for gx in 0..gw {
-            let px = bx0 + gx as f32 * step;
+    // Precompute exact group AABBs for 100% lossless distance pruning (zero visual difference!)
+    let caps_aabb = |caps: &[TaperCapsule]| -> (f32, f32, f32, f32) {
+        let mut x0 = f32::INFINITY;
+        let mut x1 = f32::NEG_INFINITY;
+        let mut y0 = f32::INFINITY;
+        let mut y1 = f32::NEG_INFINITY;
+        for c in caps {
+            x0 = x0.min(c.ax - c.ra).min(c.bx - c.rb);
+            x1 = x1.max(c.ax + c.ra).max(c.bx + c.rb);
+            y0 = y0.min(c.ay - c.ra).min(c.by - c.rb);
+            y1 = y1.max(c.ay + c.ra).max(c.by + c.rb);
+        }
+        (x0, x1, y0, y1)
+    };
+    let box_lb = |b: (f32, f32, f32, f32), px: f32, py: f32| -> f32 {
+        (b.0 - px).max(px - b.1).max(b.2 - py).max(py - b.3).max(0.0)
+    };
+    let head_box = caps_aabb(&head_sdf_caps);
+    let mut fins_box = caps_aabb(&pelvic_caps);
+    for f in &spline_fins {
+        let fb = f.bounds();
+        fins_box = (
+            fins_box.0.min(fb.0),
+            fins_box.1.max(fb.1),
+            fins_box.2.min(fb.2),
+            fins_box.3.max(fb.3),
+        );
+    }
+    let cb0 = caudal_fins[0].bounds();
+    let cb1 = caudal_fins[1].bounds();
+    let caudal_box = (
+        cb0.0.min(cb1.0),
+        cb0.1.max(cb1.1),
+        cb0.2.min(cb1.2),
+        cb0.3.max(cb1.3),
+    );
+    // Exact safe cutoff: every grid cell touching `iso = border` or `iso = 0.0` gets its exact distance!
+    let cutoff = border + step * 2.5 + k_water + k_head;
 
-            let mut d_torso = 1000.0_f32;
-            for c in &torso_caps {
-                d_torso = d_torso.min(c.dist(px, py));
-            }
+    // Reusable thread-local SDF buffers (zero per-frame heap allocation)
+    let (sub_path, sticker_path, body_path) = SHARK_SDF_FIELDS.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        let (field, field_full) = &mut *guard;
+        field.clear();
+        field.resize(gw * gh, 1000.0_f32);
+        if use_water_clip {
+            field_full.clear();
+            field_full.resize(gw * gh, 1000.0_f32);
+        }
 
-            if !head_sdf_caps.is_empty() {
-                let mut d_head = 1000.0_f32;
-                for c in &head_sdf_caps {
-                    d_head = d_head.min(c.dist(px, py));
+        for gy in 0..gh {
+            let py = by0 + gy as f32 * step;
+            let row = gy * gw;
+            for gx in 0..gw {
+                let px = bx0 + gx as f32 * step;
+
+                let mut d_torso = cutoff;
+                for c in &torso_caps {
+                    if c.dist_lb(px, py) < d_torso {
+                        d_torso = d_torso.min(c.dist(px, py));
+                    }
                 }
-                d_torso = smin(d_torso, d_head, k_head);
+
+                if !head_sdf_caps.is_empty() && box_lb(head_box, px, py) < d_torso + k_head {
+                    let mut d_head = d_torso + k_head;
+                    for c in &head_sdf_caps {
+                        if c.dist_lb(px, py) < d_head {
+                            d_head = d_head.min(c.dist(px, py));
+                        }
+                    }
+                    if d_head < d_torso + k_head {
+                        d_torso = smin(d_torso, d_head, k_head);
+                    }
+                }
+
+                let mut d = d_torso;
+                let d_dorsal = dorsal_fin.dist_bounded(px, py, d + k_dorsal);
+                if d_dorsal < d + k_dorsal {
+                    d = smin(d, d_dorsal, k_dorsal);
+                }
+
+                if box_lb(fins_box, px, py) < d + k_fin {
+                    let mut d_fins = d + k_fin;
+                    for f in &spline_fins {
+                        let df = f.dist_bounded(px, py, d_fins);
+                        if df < d_fins {
+                            d_fins = df;
+                        }
+                    }
+                    for c in &pelvic_caps {
+                        if c.dist_lb(px, py) < d_fins {
+                            d_fins = d_fins.min(c.dist(px, py));
+                        }
+                    }
+                    if d_fins < d + k_fin {
+                        d = smin(d, d_fins, k_fin);
+                    }
+                }
+
+                if box_lb(caudal_box, px, py) < d + k_caudal {
+                    let lim_c = d + k_caudal;
+                    let dc0 = caudal_fins[0].dist_bounded(px, py, lim_c);
+                    let dc1 = caudal_fins[1].dist_bounded(px, py, dc0.min(lim_c));
+                    let d_caudal = dc0.min(dc1);
+                    if d_caudal < lim_c {
+                        d = smin(d, d_caudal, k_caudal);
+                    }
+                }
+
+                if use_water_clip {
+                    field_full[row + gx] = d;
+                    // Gentle water ripple wave along the waterline cut
+                    let wave = ((px - origin.x) * 0.11 + pose.fx_phase * 3.2).sin() * 1.1 * s;
+                    let d_water = py - (clip_y + wave);
+                    d = smax(d, d_water, k_water);
+                }
+
+                field[row + gx] = d;
             }
+        }
 
-            let mut d = smin(d_torso, dorsal_fin.dist(px, py), k_dorsal);
+        let sub_path = if use_water_clip && pose.submerge > 0.15 {
+            marching_squares_path(field_full, gw, gh, bx0, by0, step, 0.0)
+        } else {
+            None
+        };
+        let sticker_path = marching_squares_path(field, gw, gh, bx0, by0, step, border);
+        let body_path = marching_squares_path(field, gw, gh, bx0, by0, step, 0.0);
+        (sub_path, sticker_path, body_path)
+    });
 
-            let mut d_fins = 1000.0_f32;
-            for f in &spline_fins {
-                d_fins = d_fins.min(f.dist(px, py));
+    // Pass 0.5: Faint translucent 3D underwater body silhouette beneath `water_y` when submerged!
+    // Gives immediate 3D depth, flexing, and 45° hydrofoil banking cues during FastSwim & DorsalCruise.
+    if let Some(sub_path) = sub_path {
+        if let Some(mut under_mask) = Mask::new(pixmap.width(), pixmap.height()) {
+            let mut wpb = PathBuilder::new();
+            let mut started = false;
+            let step_x = 8.0_f32;
+            let mut x = bx0;
+            while x <= bx1 + step_x {
+                let wave = ((x - origin.x) * 0.11 + pose.fx_phase * 3.2).sin() * 1.1 * s;
+                let wy = (clip_y + wave - 1.2 * s).clamp(0.0, h);
+                if !started {
+                    wpb.move_to(x, wy);
+                    started = true;
+                } else {
+                    wpb.line_to(x, wy);
+                }
+                x += step_x;
             }
-            for c in &pelvic_caps {
-                d_fins = d_fins.min(c.dist(px, py));
+            wpb.line_to(bx1 + step_x, h);
+            wpb.line_to(bx0, h);
+            wpb.close();
+            if let Some(water_region) = wpb.finish() {
+                under_mask.fill_path(&water_region, FillRule::Winding, true, Transform::identity());
+                let sub_a = ((pose.submerge - 0.15) / 0.85).clamp(0.0, 1.0);
+                // Clearer deep-ocean underwater silhouette during FastSwim (especially while banking turns!)
+                // so the curved flexing head, pectorals & tail read vividly beneath the slicing dorsal fin.
+                let turn_vis = if pose.is_fast_swim {
+                    (pose.roll.abs() / 0.65).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let halo_a = if pose.is_fast_swim {
+                    lerp(0.24, 0.34, turn_vis)
+                } else {
+                    0.17
+                };
+                let body_a = if pose.is_fast_swim {
+                    lerp(0.42, 0.54, turn_vis)
+                } else {
+                    0.28
+                };
+                let mut halo_paint = Paint::default();
+                halo_paint.set_color(rgba_clamped(0.26, 0.62, 0.84, halo_a * sub_a));
+                halo_paint.anti_alias = true;
+                let halo_st = Stroke {
+                    width: 2.8 * s,
+                    line_cap: LineCap::Round,
+                    line_join: LineJoin::Round,
+                    ..Stroke::default()
+                };
+                pixmap.stroke_path(&sub_path, &halo_paint, &halo_st, Transform::identity(), Some(&under_mask));
+
+                let mut sub_paint = Paint::default();
+                sub_paint.set_color(rgba_clamped(0.11, 0.27, 0.42, body_a * sub_a));
+                sub_paint.anti_alias = true;
+                pixmap.fill_path(&sub_path, &sub_paint, FillRule::Winding, Transform::identity(), Some(&under_mask));
             }
-            d = smin(d, d_fins, k_fin);
-
-            let d_caudal = caudal_fins[0].dist(px, py).min(caudal_fins[1].dist(px, py));
-            d = smin(d, d_caudal, k_caudal);
-
-            if use_water_clip {
-                // Gentle water ripple wave along the waterline cut
-                let wave = ((px - origin.x) * 0.11 + pose.fx_phase * 3.2).sin() * 1.1 * s;
-                let d_water = py - (clip_y + wave);
-                d = smax(d, d_water, k_water);
-            }
-
-            field[row + gx] = d;
         }
     }
 
     // Pass 1: Crisp pure-white die-cut sticker border (`iso = border`)
-    if let Some(sticker_path) = marching_squares_path(&field, gw, gh, bx0, by0, step, border) {
+    if let Some(sticker_path) = sticker_path {
         let mut paint = Paint::default();
         paint.set_color(pal.sticker);
         paint.anti_alias = true;
         pixmap.fill_path(&sticker_path, &paint, FillRule::Winding, Transform::identity(), None);
     }
-
-    let body_path = marching_squares_path(&field, gw, gh, bx0, by0, step, 0.0);
 
     // Pass 2: 100%-opaque slate ocean-blue dorsal silhouette + SDF clip mask
     let mut body_mask = Mask::new(pixmap.width(), pixmap.height());
@@ -534,14 +685,20 @@ pub fn render_shark(pixmap: &mut Pixmap, pose: &SharkRigPose, scale: f32, show_b
     }
     let mask_ref = body_mask.as_ref();
 
-    // Pass 3: Clipped 100%-opaque creamy-white belly & subtle dorsal volume shading
-    draw_belly_and_shading(pixmap, pose, &pal, &spine_p, origin, s, mask_ref);
+    // Pass 3: True 3D per-pixel Z-Buffer surface shading (torso, head anatomy, countershading,
+    // variant markings & all fins with exact 3D depth occlusion!) + fin-occluded face mask.
+    let face_mask = if let Some(ref bm) = body_mask {
+        paint_shark_surface_3d(pixmap, pose, &pal, origin, s, bm, bx0, by0, bx1, by1)
+    } else {
+        None
+    };
 
     // Pass 4: Internal fin depth crease rims
     draw_fin_depth_rims(pixmap, pose, &pal, &spine_p, origin, s, mask_ref);
 
-    // Pass 5: Gill slits, cute sticker eyes (strict back-view guard), and open-mouth bite with teeth
-    draw_shark_face_and_gills(pixmap, pose, &pal, origin, s, mask_ref);
+    // Pass 5: Gill slits, cute sticker eyes, and open-mouth bite clipped by the Z-Buffer face mask!
+    let face_mask_ref = face_mask.as_ref().or(mask_ref);
+    draw_shark_face_and_gills(pixmap, pose, &pal, origin, s, face_mask_ref);
 
     // Pass 6: Crisp solid dark outer ink contour drawn AFTER clipped markings (~1.55 * s)
     // Guarantees zero hollow/transparent edges and vibrant die-cut sticker pop on BOTH white & dark!

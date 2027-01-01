@@ -24,9 +24,9 @@ pub const PANEL_H: u32 = 496;
 
 pub const SCALE_MIN: f32 = 0.60;
 pub const SCALE_MAX: f32 = 1.70;
-/// Typed custom scale range when clicking the `%` badge (20% tiny up to 1500% full-screen giant!).
-pub const SCALE_CUSTOM_MIN: f32 = 0.20;
-pub const SCALE_CUSTOM_MAX: f32 = 15.0;
+/// Typed custom scale range when clicking the `%` badge (exact 20% tiny up to 1500% full-screen giant!).
+pub const SCALE_CUSTOM_MIN: f32 = 0.20 * crate::species::cat::SCALE_LARGE;
+pub const SCALE_CUSTOM_MAX: f32 = 15.0 * crate::species::cat::SCALE_LARGE;
 
 pub const CARD_X: f32 = 82.0;
 pub const CARD_Y: f32 = 10.0;
