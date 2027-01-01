@@ -371,8 +371,12 @@ pub(super) fn draw_shark_face_and_gills(
 
     // 3. Mouth: anchored cleanly in 3D on the ventral recess of the snout (`spine[0]`..`spine[1]`),
     // forward of the gills and cleanly tucked beneath the overhanging pointed nose!
-    // Strictly front-hemisphere culled so it NEVER appears on back views.
+    // Strictly 3D occluded: hidden on back views AND hidden beneath the overhanging snout when viewed
+    // upright from above (`ventral_vis <= 0.04` in front-above view), while revealed cleanly on side
+    // profiles, pitched-up Bites, and belly-up BarrelRolls!
     let mouth_facing = head_fwd_facing;
+    let mouth_ventral_n = rot_head(Vec3::new(0.32, -0.95, 0.0)).normalized();
+    let ventral_vis = mouth_ventral_n.dot(vdir);
 
     if mouth_facing > -0.20 {
         // Head-relative screen-down direction so smile bows & teeth stay accurate even during 180° barrel rolls!
@@ -385,31 +389,31 @@ pub(super) fn draw_shark_face_and_gills(
 
         let open = pose.mouth_open;
         if open <= 0.08 {
-            // Variant-tuned 3D ventral snout recess mouth anchors (cleanly ahead of gills!)
+            // Variant-tuned wide 3D ventral shark mouth anchors (sweeping across lower head width like real sharks!)
             let (m_tip_3d, m_l_3d, m_r_3d) = match pose.variant {
                 SharkVariant::WhaleShark => (
-                    // Iconic wide terminal front-facing gentle Whale Shark smile!
-                    pose.spine[0].add(rot_head(Vec3::new(3.1, -2.1, 0.0))),
-                    pose.spine[0].add(rot_head(Vec3::new(-0.6, -2.3, -7.2))),
-                    pose.spine[0].add(rot_head(Vec3::new(-0.6, -2.3, 7.2))),
+                    // Iconic cavernous wide terminal front-facing Whale Shark mouth!
+                    pose.spine[0].add(rot_head(Vec3::new(3.3, -2.1, 0.0))),
+                    pose.spine[0].add(rot_head(Vec3::new(-0.8, -2.4, -10.4))),
+                    pose.spine[0].add(rot_head(Vec3::new(-0.8, -2.4, 10.4))),
                 ),
                 SharkVariant::Hammerhead => (
-                    // Tucked cleanly on the ventral snout recess just behind the hammer bridge
-                    head_center.add(rot_head(Vec3::new(6.8, -2.5, 0.0))),
-                    head_center.add(rot_head(Vec3::new(2.4, -3.1, -4.3))),
-                    head_center.add(rot_head(Vec3::new(2.4, -3.1, 4.3))),
+                    // Broad sweeping ventral crescent mouth beneath the hammer head
+                    head_center.add(rot_head(Vec3::new(7.2, -2.5, 0.0))),
+                    head_center.add(rot_head(Vec3::new(0.6, -3.3, -6.8))),
+                    head_center.add(rot_head(Vec3::new(0.6, -3.3, 6.8))),
                 ),
                 SharkVariant::Classic => (
-                    // Clean recessed shark mouth tucked smoothly beneath the conical snout & below the eye!
-                    head_center.add(rot_head(Vec3::new(6.8, -3.3, 0.0))),
-                    head_center.add(rot_head(Vec3::new(-1.6, -5.0, -5.6))),
-                    head_center.add(rot_head(Vec3::new(-1.6, -5.0, 5.6))),
+                    // Wide sweeping predatory shark jaw line reaching back beneath the eye & cheek!
+                    head_center.add(rot_head(Vec3::new(7.4, -3.2, 0.0))),
+                    head_center.add(rot_head(Vec3::new(-3.4, -4.9, -8.4))),
+                    head_center.add(rot_head(Vec3::new(-3.4, -4.9, 8.4))),
                 ),
                 SharkVariant::Orca => (
-                    // Tucked cleanly beneath the bold rounded jet-black melon dome!
-                    head_center.add(rot_head(Vec3::new(7.4, -2.0, 0.0))),
-                    head_center.add(rot_head(Vec3::new(2.2, -3.0, -4.4))),
-                    head_center.add(rot_head(Vec3::new(2.2, -3.0, 4.4))),
+                    // Broad sweeping killer-whale grin curving back beneath the rounded melon dome!
+                    head_center.add(rot_head(Vec3::new(7.8, -2.0, 0.0))),
+                    head_center.add(rot_head(Vec3::new(-0.8, -3.2, -7.0))),
+                    head_center.add(rot_head(Vec3::new(-0.8, -3.2, 7.0))),
                 ),
             };
 
@@ -417,8 +421,8 @@ pub(super) fn draw_shark_face_and_gills(
             let m_l = proj(m_l_3d);
             let m_r = proj(m_r_3d);
 
-            if mouth_facing > 0.34 {
-                // Front / 3/4 view cute grin curving naturally along head-down
+            if mouth_facing > 0.34 && ventral_vis > 0.04 {
+                // Underside is exposed to camera (pitched upward or belly-up roll): draw full cute grin!
                 let bow = 1.25 * s;
                 stroke_quad_masked(
                     pixmap,
@@ -429,67 +433,80 @@ pub(super) fn draw_shark_face_and_gills(
                     pal.ink,
                     body_mask,
                 );
-            } else {
-                // Side view clean tucked grin from near mouth corner forward to ventral snout tip
-                let near_corner = if m_r.depth >= m_l.depth { m_r } else { m_l };
-                let bow = if pose.variant == SharkVariant::Classic { -0.55 * s } else { 1.05 * s };
-                if pose.variant == SharkVariant::Classic {
-                    // Subtle recessed shadow groove reinforcing the underslung shark jaw pocket
-                    let groove_col = Color::from_rgba8(32, 52, 74, 88);
+            } else if mouth_facing <= 0.54 {
+                // Side / mild 3/4 profile: clean tucked jaw seam along the visible lower cheek,
+                // fading smoothly out as the shark turns straight toward front-above (`0.40..0.54`)!
+                let side_fade = if ventral_vis > 0.04 {
+                    1.0
+                } else {
+                    1.0 - ((mouth_facing - 0.40) / 0.14).clamp(0.0, 1.0)
+                };
+                if side_fade > 0.05 {
+                    let near_corner = if m_r.depth >= m_l.depth { m_r } else { m_l };
+                    let bow = if pose.variant == SharkVariant::Classic { -0.55 * s } else { 1.05 * s };
+                    if pose.variant == SharkVariant::Classic {
+                        let groove_col = rgba_clamped(32.0 / 255.0, 52.0 / 255.0, 74.0 / 255.0, (88.0 / 255.0) * side_fade);
+                        stroke_quad_masked(
+                            pixmap,
+                            (near_corner.x, near_corner.y + 0.35 * s),
+                            (
+                                (near_corner.x + m_mid.x) * 0.5 + down_2d.0 * (bow + 0.45 * s),
+                                (near_corner.y + m_mid.y) * 0.5 + down_2d.1 * (bow + 0.45 * s),
+                            ),
+                            (m_mid.x, m_mid.y + 0.35 * s),
+                            2.35 * s,
+                            groove_col,
+                            body_mask,
+                        );
+                    }
+                    let ink_faded = rgba_clamped(
+                        pal.ink.red(),
+                        pal.ink.green(),
+                        pal.ink.blue(),
+                        pal.ink.alpha() * side_fade,
+                    );
                     stroke_quad_masked(
                         pixmap,
-                        (near_corner.x, near_corner.y + 0.35 * s),
+                        (near_corner.x, near_corner.y),
                         (
-                            (near_corner.x + m_mid.x) * 0.5 + down_2d.0 * (bow + 0.45 * s),
-                            (near_corner.y + m_mid.y) * 0.5 + down_2d.1 * (bow + 0.45 * s),
+                            (near_corner.x + m_mid.x) * 0.5 + down_2d.0 * bow,
+                            (near_corner.y + m_mid.y) * 0.5 + down_2d.1 * bow,
                         ),
-                        (m_mid.x, m_mid.y + 0.35 * s),
-                        2.35 * s,
-                        groove_col,
+                        (m_mid.x, m_mid.y),
+                        1.25 * s,
+                        ink_faded,
                         body_mask,
                     );
                 }
-                stroke_quad_masked(
-                    pixmap,
-                    (near_corner.x, near_corner.y),
-                    (
-                        (near_corner.x + m_mid.x) * 0.5 + down_2d.0 * bow,
-                        (near_corner.y + m_mid.y) * 0.5 + down_2d.1 * bow,
-                    ),
-                    (m_mid.x, m_mid.y),
-                    1.25 * s,
-                    pal.ink,
-                    body_mask,
-                );
             }
-        } else {
-            // WIDE PLAYFUL OPEN-MOUTH BITE CHOMP (upgraded to dramatic *Jaws* gaping arch during click-bites!)
+        } else if ventral_vis > -0.18 || open > 0.20 {
+            // WIDE REAL-SHARK OPEN-MOUTH BITE CHOMP (broad sweeping lateral gape & deep horseshoe arch!)
             let is_jaws_maw = pose.bite_style.is_some();
             let maw_boost = if is_jaws_maw { 1.38 } else { 1.0 };
             let (u_front_3d, l_front_3d, m_left_3d, m_right_3d) = match pose.variant {
                 SharkVariant::WhaleShark => (
-                    pose.spine[0].add(rot_head(Vec3::new(3.3, -0.6 + open * 1.8 * maw_boost, 0.0))),
-                    pose.spine[0].add(rot_head(Vec3::new(1.2, -3.8 - open * 5.6 * maw_boost, 0.0))),
-                    pose.spine[0].add(rot_head(Vec3::new(-1.4, -2.4, -8.4))),
-                    pose.spine[0].add(rot_head(Vec3::new(-1.4, -2.4, 8.4))),
+                    pose.spine[0].add(rot_head(Vec3::new(3.6, -0.3 + open * 2.1 * maw_boost, 0.0))),
+                    pose.spine[0].add(rot_head(Vec3::new(1.0, -4.0 - open * 6.4 * maw_boost, 0.0))),
+                    pose.spine[0].add(rot_head(Vec3::new(-2.2, -2.5, -11.6))),
+                    pose.spine[0].add(rot_head(Vec3::new(-2.2, -2.5, 11.6))),
                 ),
                 SharkVariant::Hammerhead => (
-                    head_center.add(rot_head(Vec3::new(7.4, -1.0 + open * 1.8 * maw_boost, 0.0))),
-                    head_center.add(rot_head(Vec3::new(4.2, -4.4 - open * 5.8 * maw_boost, 0.0))),
-                    head_center.add(rot_head(Vec3::new(1.2, -3.2, -5.8))),
-                    head_center.add(rot_head(Vec3::new(1.2, -3.2, 5.8))),
+                    head_center.add(rot_head(Vec3::new(7.8, -0.8 + open * 2.0 * maw_boost, 0.0))),
+                    head_center.add(rot_head(Vec3::new(3.8, -4.6 - open * 6.5 * maw_boost, 0.0))),
+                    head_center.add(rot_head(Vec3::new(-1.0, -3.4, -8.6))),
+                    head_center.add(rot_head(Vec3::new(-1.0, -3.4, 8.6))),
                 ),
                 SharkVariant::Classic => (
-                    head_center.add(rot_head(Vec3::new(7.4, -2.0 + open * 1.5 * maw_boost, 0.0))),
-                    head_center.add(rot_head(Vec3::new(2.4, -5.4 - open * 6.4 * maw_boost, 0.0))),
-                    head_center.add(rot_head(Vec3::new(-2.2, -4.4, -6.8))),
-                    head_center.add(rot_head(Vec3::new(-2.2, -4.4, 6.8))),
+                    head_center.add(rot_head(Vec3::new(8.0, -1.7 + open * 1.8 * maw_boost, 0.0))),
+                    head_center.add(rot_head(Vec3::new(2.2, -5.6 - open * 7.1 * maw_boost, 0.0))),
+                    head_center.add(rot_head(Vec3::new(-4.4, -4.6, -9.8))),
+                    head_center.add(rot_head(Vec3::new(-4.4, -4.6, 9.8))),
                 ),
                 SharkVariant::Orca => (
-                    head_center.add(rot_head(Vec3::new(7.8, -2.0 + open * 1.2 * maw_boost, 0.0))),
-                    head_center.add(rot_head(Vec3::new(4.2, -4.8 - open * 5.6 * maw_boost, 0.0))),
-                    head_center.add(rot_head(Vec3::new(1.2, -3.8, -5.8))),
-                    head_center.add(rot_head(Vec3::new(1.2, -3.8, 5.8))),
+                    head_center.add(rot_head(Vec3::new(8.4, -1.7 + open * 1.5 * maw_boost, 0.0))),
+                    head_center.add(rot_head(Vec3::new(3.8, -5.0 - open * 6.2 * maw_boost, 0.0))),
+                    head_center.add(rot_head(Vec3::new(-1.4, -3.8, -8.4))),
+                    head_center.add(rot_head(Vec3::new(-1.4, -3.8, 8.4))),
                 ),
             };
 
@@ -506,28 +523,45 @@ pub(super) fn draw_shark_face_and_gills(
                 (hinge, uf)
             };
 
-            let u_ctrl_front = (uf.x - down_2d.0 * 1.1 * s, uf.y - down_2d.1 * 1.1 * s);
-            let l_ctrl_front = (lf.x + down_2d.0 * 1.6 * s, lf.y + down_2d.1 * 1.6 * s);
+            // Broad real-shark cubic horseshoe arch for front views (avoids pinched lemon corners!)
+            let span_x = p_right.x - p_left.x;
+            let span_y = p_right.y - p_left.y;
+            let u_c1 = (
+                p_left.x + span_x * 0.22 + (uf.x - (p_left.x + p_right.x) * 0.5) * 0.65 - down_2d.0 * (1.8 * s),
+                p_left.y + span_y * 0.22 + (uf.y - (p_left.y + p_right.y) * 0.5) * 0.85 - down_2d.1 * (1.8 * s),
+            );
+            let u_c2 = (
+                p_left.x + span_x * 0.78 + (uf.x - (p_left.x + p_right.x) * 0.5) * 0.65 - down_2d.0 * (1.8 * s),
+                p_left.y + span_y * 0.78 + (uf.y - (p_left.y + p_right.y) * 0.5) * 0.85 - down_2d.1 * (1.8 * s),
+            );
+            let l_c1 = (
+                p_left.x + span_x * 0.76 + (lf.x - (p_left.x + p_right.x) * 0.5) * 0.65 + down_2d.0 * (2.2 * s),
+                p_left.y + span_y * 0.76 + (lf.y - (p_left.y + p_right.y) * 0.5) * 0.90 + down_2d.1 * (2.2 * s),
+            );
+            let l_c2 = (
+                p_left.x + span_x * 0.24 + (lf.x - (p_left.x + p_right.x) * 0.5) * 0.65 + down_2d.0 * (2.2 * s),
+                p_left.y + span_y * 0.24 + (lf.y - (p_left.y + p_right.y) * 0.5) * 0.90 + down_2d.1 * (2.2 * s),
+            );
             let mid_u_side = (
-                (p_left.x + uf.x) * 0.5 - down_2d.0 * 1.3 * s,
-                (p_left.y + uf.y) * 0.5 - down_2d.1 * 1.3 * s,
+                (p_left.x + uf.x) * 0.5 - down_2d.0 * 1.65 * s,
+                (p_left.y + uf.y) * 0.5 - down_2d.1 * 1.65 * s,
             );
             let mid_l_side = (
-                (p_left.x + lf.x) * 0.5 + down_2d.0 * 1.3 * s,
-                (p_left.y + lf.y) * 0.5 + down_2d.1 * 1.3 * s,
+                (p_left.x + lf.x) * 0.5 + down_2d.0 * 1.65 * s,
+                (p_left.y + lf.y) * 0.5 + down_2d.1 * 1.65 * s,
             );
 
             let mut mpb = PathBuilder::new();
             if is_frontish {
                 mpb.move_to(p_left.x, p_left.y);
-                mpb.quad_to(u_ctrl_front.0, u_ctrl_front.1, p_right.x, p_right.y);
-                mpb.quad_to(l_ctrl_front.0, l_ctrl_front.1, p_left.x, p_left.y);
+                mpb.cubic_to(u_c1.0, u_c1.1, u_c2.0, u_c2.1, p_right.x, p_right.y);
+                mpb.cubic_to(l_c1.0, l_c1.1, l_c2.0, l_c2.1, p_left.x, p_left.y);
             } else {
-                // Clean side-profile shark chomp wedge tucked neatly beneath the overhanging snout
+                // Wide side-profile shark chomp wedge sweeping cleanly back beneath the eye & overhanging snout
                 mpb.move_to(p_left.x, p_left.y);
                 mpb.quad_to(mid_u_side.0, mid_u_side.1, uf.x, uf.y);
                 mpb.quad_to(
-                    (uf.x + lf.x) * 0.5 + (uf.x - p_left.x) * 0.12,
+                    (uf.x + lf.x) * 0.5 + (uf.x - p_left.x) * 0.14,
                     (uf.y + lf.y) * 0.5,
                     lf.x,
                     lf.y,
@@ -610,12 +644,21 @@ pub(super) fn draw_shark_face_and_gills(
                             it * it * a.1 + 2.0 * it * t * c.1 + t * t * b.1,
                         )
                     };
+                    let eval_cubic = |a: (f32, f32), c1: (f32, f32), c2: (f32, f32), b: (f32, f32), t: f32| -> (f32, f32) {
+                        let it = 1.0 - t;
+                        let it2 = it * it;
+                        let t2 = t * t;
+                        (
+                            it2 * it * a.0 + 3.0 * it2 * t * c1.0 + 3.0 * it * t2 * c2.0 + t2 * t * b.0,
+                            it2 * it * a.1 + 3.0 * it2 * t * c1.1 + 3.0 * it * t2 * c2.1 + t2 * t * b.1,
+                        )
+                    };
 
                     // Perpendicular tangent to down_2d for tooth base width
                     let side_2d = (-down_2d.1, down_2d.0);
                     let tooth_scale = if pose.variant == SharkVariant::WhaleShark { 0.68 } else { 1.0 };
-                    let tooth_h = (2.55 * s * open * tooth_scale).clamp(1.1 * s, 3.0 * s);
-                    let tooth_hw = 1.30 * s * tooth_scale;
+                    let tooth_h = (2.65 * s * open * tooth_scale).clamp(1.1 * s, 3.1 * s);
+                    let tooth_hw = 1.32 * s * tooth_scale;
 
                     let emit_tooth = |pm: &mut Pixmap, base: (f32, f32), dir_sign: f32, h_mul: f32, w_mul: f32| {
                         let hw = tooth_hw * w_mul;
@@ -636,33 +679,33 @@ pub(super) fn draw_shark_face_and_gills(
                     if pose.variant == SharkVariant::WhaleShark && is_jaws_maw {
                         // Whale Shark: adorable toothless giant filter-feeding cavernous mouth!
                     } else if is_frontish {
-                        let n_upper = if is_jaws_maw { 7 } else { 4 };
-                        let n_lower = if is_jaws_maw { 5 } else { 3 };
+                        let n_upper = if is_jaws_maw { 9 } else { 5 };
+                        let n_lower = if is_jaws_maw { 7 } else { 4 };
                         for idx in 0..n_upper {
                             let frac = if n_upper > 1 { idx as f32 / (n_upper - 1) as f32 } else { 0.5 };
-                            let t = lerp(0.14, 0.86, frac);
-                            let base = eval_quad((p_left.x, p_left.y), u_ctrl_front, (p_right.x, p_right.y), t);
+                            let t = lerp(0.11, 0.89, frac);
+                            let base = eval_cubic((p_left.x, p_left.y), u_c1, u_c2, (p_right.x, p_right.y), t);
                             let center_boost = 1.0 + 0.25 * (1.0 - (frac * 2.0 - 1.0).abs());
-                            emit_tooth(pixmap, base, 1.0, center_boost * if is_jaws_maw { 1.15 } else { 1.0 }, if is_jaws_maw { 0.84 } else { 1.0 });
+                            emit_tooth(pixmap, base, 1.0, center_boost * if is_jaws_maw { 1.15 } else { 1.0 }, if is_jaws_maw { 0.84 } else { 0.96 });
                         }
                         for idx in 0..n_lower {
                             let frac = if n_lower > 1 { idx as f32 / (n_lower - 1) as f32 } else { 0.5 };
-                            let t = lerp(0.20, 0.80, frac);
-                            let base = eval_quad((p_left.x, p_left.y), l_ctrl_front, (p_right.x, p_right.y), t);
-                            emit_tooth(pixmap, base, -1.0, if is_jaws_maw { 0.92 } else { 0.82 }, if is_jaws_maw { 0.78 } else { 0.90 });
+                            let t = lerp(0.15, 0.85, frac);
+                            let base = eval_cubic((p_right.x, p_right.y), l_c1, l_c2, (p_left.x, p_left.y), t);
+                            emit_tooth(pixmap, base, -1.0, if is_jaws_maw { 0.92 } else { 0.82 }, if is_jaws_maw { 0.78 } else { 0.88 });
                         }
                     } else {
-                        let n_upper = if is_jaws_maw { 5 } else { 3 };
-                        let n_lower = if is_jaws_maw { 4 } else { 2 };
+                        let n_upper = if is_jaws_maw { 6 } else { 4 };
+                        let n_lower = if is_jaws_maw { 5 } else { 3 };
                         for idx in 0..n_upper {
                             let frac = if n_upper > 1 { idx as f32 / (n_upper - 1) as f32 } else { 0.5 };
-                            let t = lerp(0.18, 0.86, frac);
+                            let t = lerp(0.14, 0.88, frac);
                             let base = eval_quad((p_left.x, p_left.y), mid_u_side, (uf.x, uf.y), t);
                             emit_tooth(pixmap, base, 1.0, if is_jaws_maw { 1.08 } else { 0.92 }, if is_jaws_maw { 0.78 } else { 0.85 });
                         }
                         for idx in 0..n_lower {
                             let frac = if n_lower > 1 { idx as f32 / (n_lower - 1) as f32 } else { 0.5 };
-                            let t = lerp(0.24, 0.84, frac);
+                            let t = lerp(0.20, 0.86, frac);
                             let base = eval_quad((p_left.x, p_left.y), mid_l_side, (lf.x, lf.y), t);
                             emit_tooth(pixmap, base, -1.0, if is_jaws_maw { 0.88 } else { 0.78 }, if is_jaws_maw { 0.74 } else { 0.80 });
                         }

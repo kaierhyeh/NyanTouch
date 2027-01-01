@@ -119,7 +119,12 @@ fn draw_whale_shark_markings(
     }
 
     if up_w.dot(vdir) > -0.10 {
+        let body_depth = proj(pose.spine[2]).depth;
         for pec in [&pose.pec_l, &pose.pec_r] {
+            // Skip far-side pectoral fin spots when hidden behind the body in broadside left/right views!
+            if proj(pec[1]).depth < body_depth - 2.0 {
+                continue;
+            }
             for &(u, v, r_mul) in &[
                 (0.26_f32, 0.24_f32, 1.08_f32),
                 (0.48, 0.34, 0.96),
@@ -417,7 +422,7 @@ pub(super) fn draw_belly_and_shading(
 
     // 2b. Hammerhead smooth ventral countershading across the lower underside of the T-shaped cephalofoil!
     if let Some((h_pts, h_r)) = pose.hammer {
-        if belly_view > -0.25 {
+        if belly_view > 0.02 {
             let mut hb_top: Vec<(f32, f32)> = Vec::with_capacity(5);
             let mut hb_bot: Vec<(f32, f32)> = Vec::with_capacity(5);
             for i in 0..5 {
@@ -445,11 +450,18 @@ pub(super) fn draw_belly_and_shading(
     }
 
     // 3. Seamless single-polygon 100%-opaque creamy-white belly silhouette (ZERO internal grid seams!)
-    // In straight-ahead front upright view (`head_fwd_view > 0.78`), cap to front rings so rear belly
-    // never paints over the forehead — without any harsh forehead cover ellipse!
+    // Strictly 3D front-hemisphere culled (`dir_w.dot(vdir) > 0.01`) so the underside belly NEVER
+    // bleeds over the dorsal back from back-above or over the snout/forehead from front-above!
     let head_fwd_view = rot(Vec3::new(1.0, 0.0, 0.0)).dot(vdir);
-    let front_upright = head_fwd_view > 0.78 && belly_view < 0.20;
-    let max_belly_ring = if front_upright { 2 } else { 8 };
+    let back_above_occluded = head_fwd_view < -0.52 && belly_view < 0.02;
+    let front_upright = head_fwd_view > 0.72 && belly_view < 0.05;
+    let max_belly_ring = if back_above_occluded {
+        0
+    } else if front_upright {
+        2
+    } else {
+        8
+    };
 
     const N_ANG: usize = 9;
     let mut top_edge: Vec<(f32, f32)> = Vec::with_capacity(8);
@@ -519,8 +531,18 @@ pub(super) fn draw_belly_and_shading(
             };
             let boost = lerp(ventral_extra, 1.02, frac.abs().powf(1.4));
             let dir_w = belly_i.scale(ca).add(right_i.scale(sa)).normalized();
-            if dir_w.dot(vdir) > -0.18 {
-                let wp = pose.spine[i].add(dir_w.scale(r * boost));
+            let ndotv = dir_w.dot(vdir);
+            if ndotv > 0.01 {
+                // In side/3-4 upright views, gently push the bottom silhouette horizon outward along `belly_i`
+                // so the creamy white belly kisses the SDF bottom edge with zero blue fringe, while still
+                // staying 100% hidden whenever `ndotv <= 0.01` (front-above & back-above views)!
+                let horizon_push = if belly_view < 0.0 && ndotv < 0.24 && head_fwd_view.abs() < 0.68 {
+                    let h = 1.0 - (ndotv / 0.24).clamp(0.0, 1.0);
+                    belly_i.scale(r * 0.28 * h)
+                } else {
+                    Vec3::default()
+                };
+                let wp = pose.spine[i].add(dir_w.scale(r * boost)).add(horizon_push);
                 let sp = proj(wp);
                 vis_pts.push((sp.x, sp.y));
             }
@@ -583,9 +605,11 @@ pub(super) fn draw_belly_and_shading(
         }
     }
 
-            // Soft creamy lower-jaw / chin cap tucked cleanly beneath the snout (never bulging over the pointed nose!)
-    let snout_dir = rot(Vec3::new(1.0, -0.35, 0.0)).normalized();
-    if snout_dir.dot(vdir) > -0.10 || belly_view > 0.05 {
+    // Soft creamy lower-jaw / chin cap: strictly occluded under the overhanging snout when viewed
+    // upright from above (`chin_view <= 0.04`), and revealed cleanly during pitched-up Bites & BarrelRolls!
+    let chin_n = rot(Vec3::new(0.32, -0.95, 0.0)).normalized();
+    let chin_view = chin_n.dot(vdir);
+    if chin_view > 0.04 || (pose.variant == SharkVariant::WhaleShark && chin_view > -0.02 && belly_view > -0.04) {
         let chin_anchor = pose.spine[0].lerp(pose.spine[1], 0.45);
         let chin_r = lerp(pose.spine_radii[0], pose.spine_radii[1], 0.45);
         let chin_p = proj(chin_anchor.add(belly_w.scale(chin_r * 0.74)));

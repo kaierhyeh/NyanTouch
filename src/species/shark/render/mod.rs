@@ -141,18 +141,18 @@ pub(super) fn view_dir() -> Vec3 {
 fn draw_shark_dynamic_shadow(pixmap: &mut Pixmap, pose: &SharkRigPose, origin: Vec2, s: f32) {
     let mut caps: Vec<TaperCapsule> = Vec::with_capacity(26);
 
-    for i in 0..pose.spine.len() - 1 {
-        let (ax, az, ha) = project_to_floor(pose.spine[i]);
-        let (bx, bz, hb) = project_to_floor(pose.spine[i + 1]);
+    for i in 0..pose.spine_smooth.len() - 1 {
+        let (ax, az, ha) = project_to_floor(pose.spine_smooth[i]);
+        let (bx, bz, hb) = project_to_floor(pose.spine_smooth[i + 1]);
         let att_a = 1.0 / (1.0 + ha * 0.012);
         let att_b = 1.0 / (1.0 + hb * 0.012);
         caps.push(TaperCapsule {
             ax,
             ay: az,
-            ra: pose.spine_radii[i] * 0.98 * att_a,
+            ra: pose.spine_smooth_radii[i] * 0.98 * att_a,
             bx,
             by: bz,
-            rb: pose.spine_radii[i + 1] * 0.98 * att_b,
+            rb: pose.spine_smooth_radii[i + 1] * 0.98 * att_b,
         });
     }
 
@@ -260,8 +260,9 @@ pub fn render_shark(pixmap: &mut Pixmap, pose: &SharkRigPose, scale: f32, show_b
     draw_shark_dynamic_shadow(pixmap, pose, origin, s);
     draw_water_ripples(pixmap, pose, origin, s);
 
-    // 2. Project 3D skeleton into screen-space SDF primitives
+    // 2. Project 3D skeleton into screen-space SDF primitives (15-joint articulated spine for kink-free curved turns!)
     let spine_p: Vec<Projected> = pose.spine.iter().map(|&p| proj(p)).collect();
+    let smooth_p: Vec<Projected> = pose.spine_smooth.iter().map(|&p| proj(p)).collect();
     let dorsal_p: Vec<Projected> = pose.dorsal.iter().map(|&p| proj(p)).collect();
     let pec_l_p: Vec<Projected> = pose.pec_l.iter().map(|&p| proj(p)).collect();
     let pec_r_p: Vec<Projected> = pose.pec_r.iter().map(|&p| proj(p)).collect();
@@ -269,15 +270,15 @@ pub fn render_shark(pixmap: &mut Pixmap, pose: &SharkRigPose, scale: f32, show_b
     let pel_r_p: Vec<Projected> = pose.pelvic_r.iter().map(|&p| proj(p)).collect();
     let caudal_p: Vec<Projected> = pose.caudal.iter().map(|&p| proj(p)).collect();
 
-    let mut torso_caps: Vec<TaperCapsule> = Vec::with_capacity(7);
-    for i in 0..spine_p.len() - 1 {
+    let mut torso_caps: Vec<TaperCapsule> = Vec::with_capacity(14);
+    for i in 0..smooth_p.len() - 1 {
         torso_caps.push(TaperCapsule {
-            ax: spine_p[i].x,
-            ay: spine_p[i].y,
-            ra: pose.spine_radii[i] * s,
-            bx: spine_p[i + 1].x,
-            by: spine_p[i + 1].y,
-            rb: pose.spine_radii[i + 1] * s,
+            ax: smooth_p[i].x,
+            ay: smooth_p[i].y,
+            ra: pose.spine_smooth_radii[i] * s,
+            bx: smooth_p[i + 1].x,
+            by: smooth_p[i + 1].y,
+            rb: pose.spine_smooth_radii[i + 1] * s,
         });
     }
 

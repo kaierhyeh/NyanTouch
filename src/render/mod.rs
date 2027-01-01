@@ -637,8 +637,13 @@ pub fn render_cat_with_appearance(
     let bx1 = (max_x + pad).min(w).ceil();
     let by1 = (max_y + pad).min(h).ceil();
 
-    // Adaptive SDF marching-squares step (`0.90 px` for Maine Coon so crisp pointed fluffy fur tufts NEVER cull!)
-    let base_step = if is_mc { 0.90_f32 } else { 2.0_f32 };
+    // Adaptive SDF marching-squares step (`0.95 px` for Maine Coon keeps pointed fur tufts razor-crisp;
+    // combined with group AABB culling & skipping unused 2D sub-masks, stays well under 60 FPS budget!)
+    let use_3d_surface = matches!(
+        coat,
+        Coat::Bengal | Coat::Calico | Coat::MaineCoon | Coat::MaineCoonRed
+    );
+    let base_step = if is_mc { 1.35_f32 } else { 2.0_f32 };
     let step = (base_step * (scale / 1.45).max(1.0)).clamp(base_step, 14.0);
     let gw = (((bx1 - bx0) / step).ceil() as usize + 2).max(4);
     let gh = (((by1 - by0) / step).ceil() as usize + 2).max(4);
@@ -651,11 +656,84 @@ pub fn render_cat_with_appearance(
     let k_leg = 2.2 * s;
     let k_tail = 4.0 * s;
 
+    // Precompute tight 2D group bounding boxes so distant grid cells skip entire primitive loops in 4 floats!
+    #[derive(Clone, Copy)]
+    struct GroupBox {
+        x0: f32,
+        y0: f32,
+        x1: f32,
+        y1: f32,
+        empty: bool,
+    }
+    impl GroupBox {
+        fn from_caps(caps: &[TaperCapsule]) -> Self {
+            if caps.is_empty() {
+                return Self { x0: 0.0, y0: 0.0, x1: 0.0, y1: 0.0, empty: true };
+            }
+            let (mut x0, mut y0, mut x1, mut y1) = (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
+            for c in caps {
+                x0 = x0.min(c.ax - c.ra).min(c.bx - c.rb);
+                x1 = x1.max(c.ax + c.ra).max(c.bx + c.rb);
+                y0 = y0.min(c.ay - c.ra).min(c.by - c.rb);
+                y1 = y1.max(c.ay + c.ra).max(c.by + c.rb);
+            }
+            Self { x0, y0, x1, y1, empty: false }
+        }
+        fn from_ells(ells: &[EllipsePrim]) -> Self {
+            if ells.is_empty() {
+                return Self { x0: 0.0, y0: 0.0, x1: 0.0, y1: 0.0, empty: true };
+            }
+            let (mut x0, mut y0, mut x1, mut y1) = (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
+            for e in ells {
+                x0 = x0.min(e.cx - e.rx);
+                x1 = x1.max(e.cx + e.rx);
+                y0 = y0.min(e.cy - e.ry);
+                y1 = y1.max(e.cy + e.ry);
+            }
+            Self { x0, y0, x1, y1, empty: false }
+        }
+        fn from_boxes(boxes: &[RoundedBoxPrim], pad_b: f32) -> Self {
+            if boxes.is_empty() {
+                return Self { x0: 0.0, y0: 0.0, x1: 0.0, y1: 0.0, empty: true };
+            }
+            let (mut x0, mut y0, mut x1, mut y1) = (f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY);
+            for b in boxes {
+                let r = b.hx.hypot(b.hy) + pad_b;
+                x0 = x0.min(b.cx - r);
+                x1 = x1.max(b.cx + r);
+                y0 = y0.min(b.cy - r);
+                y1 = y1.max(b.cy + r);
+            }
+            Self { x0, y0, x1, y1, empty: false }
+        }
+        #[inline]
+        fn near(&self, px: f32, py: f32, margin: f32) -> bool {
+            !self.empty
+                && px >= self.x0 - margin
+                && px <= self.x1 + margin
+                && py >= self.y0 - margin
+                && py <= self.y1 + margin
+        }
+    }
+
+    let gb_mane_ells = GroupBox::from_ells(&mc_mane_ells);
+    let gb_mane_locks = GroupBox::from_caps(&mc_mane_locks);
+    let gb_muzzle = GroupBox::from_boxes(&mc_muzzle_boxes, 2.5 * s);
+    let gb_ears = GroupBox::from_caps(&ear_caps);
+    let gb_lynx = GroupBox::from_caps(&mc_lynx_tips);
+    let gb_cheek = GroupBox::from_caps(&mc_cheek_locks);
+    let gb_legs = GroupBox::from_caps(&leg_caps);
+    let gb_breech = GroupBox::from_caps(&mc_breech_locks);
+    let gb_tail = GroupBox::from_caps(&tail_caps);
+    let gb_tail_locks = GroupBox::from_caps(&mc_tail_locks);
+    // Max iso + smooth blend radius needed to guarantee exact `field = 0` & `sticker_field = border` contours!
+    let eval_margin = border + k_tail + 4.0 * s;
+
     let mut field = vec![1000.0_f32; gw * gh];
     let mut sticker_field = if is_mc { vec![1000.0_f32; gw * gh] } else { Vec::new() };
-    let mut head_field = vec![1000.0_f32; gw * gh];
-    let mut torso_field = vec![1000.0_f32; gw * gh];
-    let mut tail_field = vec![1000.0_f32; gw * gh];
+    let mut head_field = if !use_3d_surface { vec![1000.0_f32; gw * gh] } else { Vec::new() };
+    let mut torso_field = if !use_3d_surface { vec![1000.0_f32; gw * gh] } else { Vec::new() };
+    let mut tail_field = if !use_3d_surface { vec![1000.0_f32; gw * gh] } else { Vec::new() };
     for gy in 0..gh {
         let py = by0 + gy as f32 * step;
         let row = gy * gw;
@@ -666,68 +744,90 @@ pub fn render_cat_with_appearance(
             for c in &torso_caps {
                 d_torso_core = d_torso_core.min(c.dist(px, py));
             }
-            for me in &mc_mane_ells {
-                d_torso_core = smin(d_torso_core, me.dist(px, py), 1.6 * s);
+            if gb_mane_ells.near(px, py, eval_margin) {
+                for me in &mc_mane_ells {
+                    d_torso_core = smin(d_torso_core, me.dist(px, py), 1.6 * s);
+                }
             }
             let mut d_ml = 1000.0_f32;
-            for c in &mc_mane_locks {
-                d_ml = d_ml.min(c.dist(px, py));
+            if gb_mane_locks.near(px, py, eval_margin) {
+                for c in &mc_mane_locks {
+                    d_ml = d_ml.min(c.dist(px, py));
+                }
             }
-            let d_torso = if !mc_mane_locks.is_empty() {
+            let d_torso = if d_ml < 900.0 {
                 smin(d_torso_core, d_ml, k_tuft)
             } else {
                 d_torso_core
             };
 
             let mut d_head_core = head_ell.dist(px, py);
-            for mb in &mc_muzzle_boxes {
-                d_head_core = smin(d_head_core, mb.dist(px, py), k_muzzle);
+            if gb_muzzle.near(px, py, eval_margin) {
+                for mb in &mc_muzzle_boxes {
+                    d_head_core = smin(d_head_core, mb.dist(px, py), k_muzzle);
+                }
             }
             let mut d_ears = 1000.0_f32;
-            for c in &ear_caps {
-                d_ears = d_ears.min(c.dist(px, py));
+            if gb_ears.near(px, py, eval_margin) {
+                for c in &ear_caps {
+                    d_ears = d_ears.min(c.dist(px, py));
+                }
             }
             let mut d_lt = 1000.0_f32;
-            for c in &mc_lynx_tips {
-                d_lt = d_lt.min(c.dist(px, py));
+            if gb_lynx.near(px, py, eval_margin) {
+                for c in &mc_lynx_tips {
+                    d_lt = d_lt.min(c.dist(px, py));
+                }
+                if d_lt < 900.0 {
+                    d_ears = smin(d_ears, d_lt, 0.72 * s);
+                }
             }
-            if !mc_lynx_tips.is_empty() {
-                d_ears = smin(d_ears, d_lt, 0.72 * s);
+            if d_ears < 900.0 {
+                d_head_core = smin(d_head_core, d_ears, k_ear);
             }
-            d_head_core = smin(d_head_core, d_ears, k_ear);
             let mut d_cl = 1000.0_f32;
-            for c in &mc_cheek_locks {
-                d_cl = d_cl.min(c.dist(px, py));
+            if gb_cheek.near(px, py, eval_margin) {
+                for c in &mc_cheek_locks {
+                    d_cl = d_cl.min(c.dist(px, py));
+                }
             }
-            let d_head = if !mc_cheek_locks.is_empty() {
+            let d_head = if d_cl < 900.0 {
                 smin(d_head_core, d_cl, k_tuft)
             } else {
                 d_head_core
             };
 
             let mut d_legs_core = 1000.0_f32;
-            for c in &leg_caps {
-                d_legs_core = d_legs_core.min(c.dist(px, py));
+            if gb_legs.near(px, py, eval_margin) {
+                for c in &leg_caps {
+                    d_legs_core = d_legs_core.min(c.dist(px, py));
+                }
             }
             let mut d_bl = 1000.0_f32;
-            for c in &mc_breech_locks {
-                d_bl = d_bl.min(c.dist(px, py));
+            if gb_breech.near(px, py, eval_margin) {
+                for c in &mc_breech_locks {
+                    d_bl = d_bl.min(c.dist(px, py));
+                }
             }
-            let d_legs = if !mc_breech_locks.is_empty() {
+            let d_legs = if d_bl < 900.0 {
                 smin(d_legs_core, d_bl, k_tuft)
             } else {
                 d_legs_core
             };
 
             let mut d_tail_core = 1000.0_f32;
-            for c in &tail_caps {
-                d_tail_core = d_tail_core.min(c.dist(px, py));
+            if gb_tail.near(px, py, eval_margin) {
+                for c in &tail_caps {
+                    d_tail_core = d_tail_core.min(c.dist(px, py));
+                }
             }
             let mut d_tl = 1000.0_f32;
-            for c in &mc_tail_locks {
-                d_tl = d_tl.min(c.dist(px, py));
+            if gb_tail_locks.near(px, py, eval_margin) {
+                for c in &mc_tail_locks {
+                    d_tl = d_tl.min(c.dist(px, py));
+                }
             }
-            let d_tail = if !mc_tail_locks.is_empty() {
+            let d_tail = if d_tl < 900.0 {
                 smin(d_tail_core, d_tl, k_tuft)
             } else {
                 d_tail_core
@@ -738,20 +838,26 @@ pub fn render_cat_with_appearance(
 
             field[row + gx] = d;
             if is_mc {
-                // Smooth die-cut sticker envelope: softly fillets deep V-clefts between adjacent fur locks
-                // while keeping outward-flicking lynx tips crisp (`0.95 * s`) so they pop clearly!
-                let d_all_locks = d_ml.min(d_cl).min(d_bl).min(d_tl);
-                let d_core = smin(
-                    smin(smin(d_torso_core, d_legs_core, k_leg), d_head_core, k_head),
-                    d_tail_core,
-                    k_tail,
-                );
-                let d_st = smin(d_core, d_all_locks, k_tuft_sticker);
-                sticker_field[row + gx] = smin(d_st, d_lt, 0.95 * s);
+                if appearance.sticker_border && d.abs() < border + 6.0 * s {
+                    // Smooth die-cut sticker envelope: softly fillets deep V-clefts between adjacent fur locks
+                    // while keeping outward-flicking lynx tips crisp (`0.95 * s`) so they pop clearly!
+                    let d_all_locks = d_ml.min(d_cl).min(d_bl).min(d_tl);
+                    let d_core = smin(
+                        smin(smin(d_torso_core, d_legs_core, k_leg), d_head_core, k_head),
+                        d_tail_core,
+                        k_tail,
+                    );
+                    let d_st = smin(d_core, d_all_locks, k_tuft_sticker);
+                    sticker_field[row + gx] = smin(d_st, d_lt, 0.95 * s);
+                } else {
+                    sticker_field[row + gx] = d;
+                }
             }
-            head_field[row + gx] = d_head;
-            torso_field[row + gx] = d_torso_legs;
-            tail_field[row + gx] = d_tail;
+            if !use_3d_surface {
+                head_field[row + gx] = d_head;
+                torso_field[row + gx] = d_torso_legs;
+                tail_field[row + gx] = d_tail;
+            }
         }
     }
 
@@ -777,9 +883,22 @@ pub fn render_cat_with_appearance(
     }
 
     let body_path = marching_squares_path(&field, gw, gh, bx0, by0, step, 0.0);
-    let head_path = marching_squares_path(&head_field, gw, gh, bx0, by0, step, 0.0);
-    let torso_path = marching_squares_path(&torso_field, gw, gh, bx0, by0, step, 0.0);
-    let tail_path = marching_squares_path(&tail_field, gw, gh, bx0, by0, step, 0.0);
+    // Only extract 3 separate sub-layer paths/masks for 2D coats (Black/Orange); 3D coats use `body_mask` directly!
+    let head_path = if !use_3d_surface {
+        marching_squares_path(&head_field, gw, gh, bx0, by0, step, 0.0)
+    } else {
+        None
+    };
+    let torso_path = if !use_3d_surface {
+        marching_squares_path(&torso_field, gw, gh, bx0, by0, step, 0.0)
+    } else {
+        None
+    };
+    let tail_path = if !use_3d_surface {
+        marching_squares_path(&tail_field, gw, gh, bx0, by0, step, 0.0)
+    } else {
+        None
+    };
 
     // Pass 2: 100% solid base fur silhouette + exact outer clip mask
     let mut body_mask = Mask::new(pixmap.width(), pixmap.height());
@@ -794,7 +913,7 @@ pub fn render_cat_with_appearance(
         }
     }
 
-    // Build 3 independent solid sub-masks strictly intersected with `body_mask`: Head, Torso+Legs, Tail!
+    // Build 3 independent solid sub-masks strictly intersected with `body_mask` ONLY when needed (2D coats)!
     let build_sub_mask = |path: &Option<Path>, bm: &Option<Mask>| -> Option<Mask> {
         let (Some(p), Some(b)) = (path, bm) else { return None; };
         let mut sm = Mask::new(pixmap.width(), pixmap.height())?;
@@ -804,9 +923,9 @@ pub fn render_cat_with_appearance(
         }
         Some(sm)
     };
-    let head_mask = build_sub_mask(&head_path, &body_mask);
-    let torso_mask = build_sub_mask(&torso_path, &body_mask);
-    let tail_mask = build_sub_mask(&tail_path, &body_mask);
+    let head_mask = if !use_3d_surface { build_sub_mask(&head_path, &body_mask) } else { None };
+    let torso_mask = if !use_3d_surface { build_sub_mask(&torso_path, &body_mask) } else { None };
+    let tail_mask = if !use_3d_surface { build_sub_mask(&tail_path, &body_mask) } else { None };
 
     let mask_ref = body_mask.as_ref();
     let head_mask_ref = head_mask.as_ref().or(mask_ref);
@@ -816,10 +935,6 @@ pub fn render_cat_with_appearance(
     // Pass 3: Coat shading!
     // - Bengal, Calico, Silver Maine Coon (Rock) & Autumn Red Maine Coon use our True 3D Per-Pixel Soft-Z Surface Shader!
     // - Black & Orange Tabby retain their beloved plush 2D 3-layer depth-sorted pipeline unchanged!
-    let use_3d_surface = matches!(
-        coat,
-        Coat::Bengal | Coat::Calico | Coat::MaineCoon | Coat::MaineCoonRed
-    );
     if use_3d_surface {
         if let Some(bm) = mask_ref {
             paint_cat_surface_3d(

@@ -1,47 +1,157 @@
+use std::cell::Cell;
 use std::f32::consts::PI;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 #[cfg(windows)]
 use windows::core::PCWSTR;
 #[cfg(windows)]
 use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
 
+use crate::species::sparrow::SparrowVariant;
 use crate::species::SoundCue;
 
 const SAMPLE_RATE: u32 = 22_050;
 
-/// Lightweight in-memory procedural WAV sound bank (zero external audio files, muted by default).
+// Real CC0 cat vocalizations from Freesound (tuberatanka/110011 meow, cubilon/130968 purr).
+const CAT_MEOW_WAV: &[u8] = include_bytes!("../../assets/sounds/cat/meow.wav");
+const CAT_PURR_WAV: &[u8] = include_bytes!("../../assets/sounds/cat/purr.wav");
+
+// Exclusive per-bird real chirp voice banks (3 distinct clips per SparrowVariant, zero cross-bird overlap).
+const VOICE_TREE_SPARROW: [&[u8]; 3] = [
+    include_bytes!("../../assets/sounds/sparrow/tree_sparrow_1.wav"),
+    include_bytes!("../../assets/sounds/sparrow/tree_sparrow_2.wav"),
+    include_bytes!("../../assets/sounds/sparrow/tree_sparrow_3.wav"),
+];
+const VOICE_LONG_TAILED_TIT: [&[u8]; 3] = [
+    include_bytes!("../../assets/sounds/sparrow/long_tailed_tit_1.wav"),
+    include_bytes!("../../assets/sounds/sparrow/long_tailed_tit_2.wav"),
+    include_bytes!("../../assets/sounds/sparrow/long_tailed_tit_3.wav"),
+];
+const VOICE_BLACK_THROATED_TIT: [&[u8]; 3] = [
+    include_bytes!("../../assets/sounds/sparrow/black_throated_tit_1.wav"),
+    include_bytes!("../../assets/sounds/sparrow/black_throated_tit_2.wav"),
+    include_bytes!("../../assets/sounds/sparrow/black_throated_tit_3.wav"),
+];
+const VOICE_AZURE_TIT: [&[u8]; 3] = [
+    include_bytes!("../../assets/sounds/sparrow/azure_tit_1.wav"),
+    include_bytes!("../../assets/sounds/sparrow/azure_tit_2.wav"),
+    include_bytes!("../../assets/sounds/sparrow/azure_tit_3.wav"),
+];
+const VOICE_RED_WHISKERED_BULBUL: [&[u8]; 3] = [
+    include_bytes!("../../assets/sounds/sparrow/red_whiskered_bulbul_1.wav"),
+    include_bytes!("../../assets/sounds/sparrow/red_whiskered_bulbul_2.wav"),
+    include_bytes!("../../assets/sounds/sparrow/red_whiskered_bulbul_3.wav"),
+];
+const VOICE_BARN_SWALLOW: [&[u8]; 3] = [
+    include_bytes!("../../assets/sounds/sparrow/barn_swallow_1.wav"),
+    include_bytes!("../../assets/sounds/sparrow/barn_swallow_2.wav"),
+    include_bytes!("../../assets/sounds/sparrow/barn_swallow_3.wav"),
+];
+const VOICE_GREAT_TIT: [&[u8]; 3] = [
+    include_bytes!("../../assets/sounds/sparrow/great_tit_1.wav"),
+    include_bytes!("../../assets/sounds/sparrow/great_tit_2.wav"),
+    include_bytes!("../../assets/sounds/sparrow/great_tit_3.wav"),
+];
+const VOICE_LONG_TAILED_SHRIKE: [&[u8]; 3] = [
+    include_bytes!("../../assets/sounds/sparrow/long_tailed_shrike_1.wav"),
+    include_bytes!("../../assets/sounds/sparrow/long_tailed_shrike_2.wav"),
+    include_bytes!("../../assets/sounds/sparrow/long_tailed_shrike_3.wav"),
+];
+
+pub(crate) fn sparrow_variant_index(variant: SparrowVariant) -> usize {
+    match variant {
+        SparrowVariant::TreeSparrow => 0,
+        SparrowVariant::LongTailedTit => 1,
+        SparrowVariant::BlackThroatedTit => 2,
+        SparrowVariant::AzureTit => 3,
+        SparrowVariant::RedWhiskeredBulbul => 4,
+        SparrowVariant::BarnSwallow => 5,
+        SparrowVariant::GreatTit => 6,
+        SparrowVariant::LongTailedShrike => 7,
+    }
+}
+
+/// Returns the exclusive embedded WAV voice set belonging to a specific bird variant.
+pub(crate) fn bird_voice_set(variant: SparrowVariant) -> &'static [&'static [u8]] {
+    match variant {
+        SparrowVariant::TreeSparrow => &VOICE_TREE_SPARROW,
+        SparrowVariant::LongTailedTit => &VOICE_LONG_TAILED_TIT,
+        SparrowVariant::BlackThroatedTit => &VOICE_BLACK_THROATED_TIT,
+        SparrowVariant::AzureTit => &VOICE_AZURE_TIT,
+        SparrowVariant::RedWhiskeredBulbul => &VOICE_RED_WHISKERED_BULBUL,
+        SparrowVariant::BarnSwallow => &VOICE_BARN_SWALLOW,
+        SparrowVariant::GreatTit => &VOICE_GREAT_TIT,
+        SparrowVariant::LongTailedShrike => &VOICE_LONG_TAILED_SHRIKE,
+    }
+}
+
+/// Lightweight in-memory WAV sound bank (embedded cat & bird WAVs + procedural effects, zero external files).
 pub(super) struct SoundBank {
     pub enabled: bool,
-    meow: Vec<u8>,
-    purr: Vec<u8>,
     paw_tap: Vec<u8>,
     chirp: Vec<u8>,
+    rng_state: Cell<u64>,
+    last_bird_clip: Cell<[u8; 8]>,
     #[cfg(target_os = "macos")]
-    active_sound: std::cell::Cell<*mut std::ffi::c_void>,
+    active_sound: Cell<*mut std::ffi::c_void>,
 }
 
 impl SoundBank {
     pub fn new(enabled: bool) -> Self {
+        let seed = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0x9E37_79B9_7F4A_7C15)
+            ^ 0xD1B5_4A32_D192_ED03;
         Self {
             enabled,
-            meow: build_meow_wav(),
-            purr: build_purr_wav(),
             paw_tap: build_paw_tap_wav(),
             chirp: build_chirp_wav(),
+            rng_state: Cell::new(if seed == 0 { 1 } else { seed }),
+            last_bird_clip: Cell::new([u8::MAX; 8]),
             #[cfg(target_os = "macos")]
-            active_sound: std::cell::Cell::new(std::ptr::null_mut()),
+            active_sound: Cell::new(std::ptr::null_mut()),
         }
+    }
+
+    fn next_rand(&self) -> u64 {
+        let mut x = self.rng_state.get();
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.rng_state.set(x);
+        x
+    }
+
+    pub(crate) fn pick_bird_clip(&self, variant: SparrowVariant) -> &'static [u8] {
+        let voices = bird_voice_set(variant);
+        let n = voices.len();
+        debug_assert!(n > 0);
+        let slot = sparrow_variant_index(variant);
+        let mut last = self.last_bird_clip.get();
+        let prev = last[slot] as usize;
+        let idx = if n > 1 && prev < n {
+            // Pick uniformly among the remaining clips so consecutive chirps never sound identical.
+            let step = (self.next_rand() as usize) % (n - 1);
+            (prev + 1 + step) % n
+        } else {
+            (self.next_rand() as usize) % n
+        };
+        last[slot] = idx as u8;
+        self.last_bird_clip.set(last);
+        voices[idx]
     }
 
     pub fn play(&self, cue: SoundCue) {
         if !self.enabled {
             return;
         }
-        let buf = match cue {
-            SoundCue::Meow => &self.meow,
-            SoundCue::Purr => &self.purr,
+        let buf: &[u8] = match cue {
+            SoundCue::Meow => CAT_MEOW_WAV,
+            SoundCue::Purr => CAT_PURR_WAV,
             SoundCue::PawTap => &self.paw_tap,
             SoundCue::Chirp => &self.chirp,
+            SoundCue::BirdChirp(variant) => self.pick_bird_clip(variant),
         };
         if buf.len() < 44 {
             return;
@@ -166,48 +276,6 @@ fn encode_wav_i16(samples: &[i16]) -> Vec<u8> {
     out
 }
 
-/// Cute soft rising-then-falling kitten "mrr-ow~" formant sweep (260 ms).
-fn build_meow_wav() -> Vec<u8> {
-    let dur = 0.26_f32;
-    let n = (SAMPLE_RATE as f32 * dur) as usize;
-    let mut samples = Vec::with_capacity(n);
-    let mut phase = 0.0_f32;
-    let mut phase2 = 0.0_f32;
-    for i in 0..n {
-        let t = i as f32 / SAMPLE_RATE as f32;
-        let u = t / dur;
-        // Rise quickly from 520 Hz to 820 Hz ("mee-"), gently glide down to 460 Hz ("-ow")
-        let freq = if u < 0.34 {
-            520.0 + (u / 0.34) * 300.0
-        } else {
-            820.0 - ((u - 0.34) / 0.66).powf(0.85) * 360.0
-        };
-        let env = (u / 0.08).min(1.0) * ((1.0 - u) / 0.22).min(1.0);
-        phase += 2.0 * PI * freq / SAMPLE_RATE as f32;
-        phase2 += 2.0 * PI * (freq * 2.0) / SAMPLE_RATE as f32;
-        let v = (phase.sin() * 0.72 + phase2.sin() * 0.22 + (phase * 3.0).sin() * 0.06) * env * 0.26;
-        samples.push((v * 32767.0).clamp(-32767.0, 32767.0) as i16);
-    }
-    encode_wav_i16(&samples)
-}
-
-/// Cozy low-frequency feline purr rumble (26 Hz amplitude-modulated warmth, 380 ms).
-fn build_purr_wav() -> Vec<u8> {
-    let dur = 0.38_f32;
-    let n = (SAMPLE_RATE as f32 * dur) as usize;
-    let mut samples = Vec::with_capacity(n);
-    for i in 0..n {
-        let t = i as f32 / SAMPLE_RATE as f32;
-        let u = t / dur;
-        let env = (u / 0.14).min(1.0) * ((1.0 - u) / 0.26).min(1.0);
-        let pulse = 0.55 + 0.45 * (2.0 * PI * 26.0 * t).sin();
-        let carrier = (2.0 * PI * 86.0 * t).sin() * 0.65 + (2.0 * PI * 172.0 * t).sin() * 0.35;
-        let v = carrier * pulse * env * 0.24;
-        samples.push((v * 32767.0).clamp(-32767.0, 32767.0) as i16);
-    }
-    encode_wav_i16(&samples)
-}
-
 /// Soft gentle cushioned paw-pat / desk tap (55 ms).
 fn build_paw_tap_wav() -> Vec<u8> {
     let dur = 0.055_f32;
@@ -253,4 +321,107 @@ fn build_chirp_wav() -> Vec<u8> {
         samples.push((v * 32767.0).clamp(-32767.0, 32767.0) as i16);
     }
     encode_wav_i16(&samples)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::species::sparrow::ALL_SPARROW_VARIANTS;
+    use std::collections::HashSet;
+
+    #[test]
+    fn sparrow_voice_sets_are_exclusive_valid_wavs_and_randomize() {
+        let bank = SoundBank::new(false);
+        let mut seen_ptrs = HashSet::new();
+
+        for &variant in &ALL_SPARROW_VARIANTS {
+            let set = bird_voice_set(variant);
+            assert_eq!(
+                set.len(),
+                3,
+                "Expected 3 exclusive clips for {variant:?}, got {}",
+                set.len()
+            );
+
+            for &wav in set {
+                assert!(wav.len() > 4000, "Clip too short for {variant:?}: {} bytes", wav.len());
+                assert_eq!(&wav[0..4], b"RIFF", "Missing RIFF header for {variant:?}");
+                assert_eq!(&wav[8..12], b"WAVE", "Missing WAVE header for {variant:?}");
+                let channels = u16::from_le_bytes([wav[22], wav[23]]);
+                let sample_rate = u32::from_le_bytes([wav[24], wav[25], wav[26], wav[27]]);
+                assert_eq!(channels, 1, "Expected mono WAV for {variant:?}");
+                assert_eq!(sample_rate, 22_050, "Expected 22050 Hz WAV for {variant:?}");
+                assert!(
+                    seen_ptrs.insert(wav.as_ptr() as usize),
+                    "Duplicate voice clip shared across bird variants!"
+                );
+            }
+
+            // Draw 18 random chirps and verify no consecutive duplicates + multiple voices reached
+            let mut prev_ptr = 0usize;
+            let mut hit_ptrs = HashSet::new();
+            for _ in 0..18 {
+                let clip = bank.pick_bird_clip(variant);
+                let ptr = clip.as_ptr() as usize;
+                assert_ne!(ptr, prev_ptr, "Consecutive identical chirp for {variant:?}");
+                assert!(
+                    set.iter().any(|c| c.as_ptr() as usize == ptr),
+                    "Picked clip outside {variant:?}'s exclusive voice set!"
+                );
+                prev_ptr = ptr;
+                hit_ptrs.insert(ptr);
+            }
+            assert!(
+                hit_ptrs.len() >= 2,
+                "Random bird voice selector failed to vary clips for {variant:?}"
+            );
+        }
+
+        assert_eq!(seen_ptrs.len(), 24, "Expected 24 distinct bird chirp clips total");
+    }
+
+    fn onset_ms(wav: &[u8]) -> f32 {
+        let mut peak = 1i32;
+        for chunk in wav[44..].chunks_exact(2) {
+            let v = i16::from_le_bytes([chunk[0], chunk[1]]).unsigned_abs() as i32;
+            if v > peak {
+                peak = v;
+            }
+        }
+        let thresh = (peak as f32 * 0.10) as i32;
+        for (idx, chunk) in wav[44..].chunks_exact(2).enumerate() {
+            let v = i16::from_le_bytes([chunk[0], chunk[1]]).unsigned_abs() as i32;
+            if v >= thresh {
+                return idx as f32 / (SAMPLE_RATE as f32 / 1000.0);
+            }
+        }
+        999.0
+    }
+
+    #[test]
+    fn cat_meow_and_purr_assets_are_valid_wavs() {
+        for (label, wav) in [("meow", CAT_MEOW_WAV), ("purr", CAT_PURR_WAV)] {
+            assert!(wav.len() > 20_000, "{label} WAV unexpectedly short: {} bytes", wav.len());
+            assert_eq!(&wav[0..4], b"RIFF", "Missing RIFF header for {label}");
+            assert_eq!(&wav[8..12], b"WAVE", "Missing WAVE header for {label}");
+            let channels = u16::from_le_bytes([wav[22], wav[23]]);
+            let sample_rate = u32::from_le_bytes([wav[24], wav[25], wav[26], wav[27]]);
+            assert_eq!(channels, 1, "Expected mono WAV for {label}");
+            assert_eq!(sample_rate, 22_050, "Expected 22050 Hz WAV for {label}");
+        }
+        assert!(
+            onset_ms(CAT_MEOW_WAV) < 15.0,
+            "Cat meow still has noticeable leading silence: {:.1} ms",
+            onset_ms(CAT_MEOW_WAV)
+        );
+        for &variant in &ALL_SPARROW_VARIANTS {
+            for &wav in bird_voice_set(variant) {
+                assert!(
+                    onset_ms(wav) < 15.0,
+                    "Sparrow chirp for {variant:?} has leading silence: {:.1} ms",
+                    onset_ms(wav)
+                );
+            }
+        }
+    }
 }

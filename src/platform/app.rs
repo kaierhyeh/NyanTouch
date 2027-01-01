@@ -214,6 +214,29 @@ fn apply_coat_selection(
     save_panel_settings(panel);
 }
 
+const FEEDBACK_FORM_URL: &str =
+    "https://docs.google.com/forms/d/e/1FAIpQLSdPlhnp1U6Bp3b0U8H_PR0P6GiR3KRGnDFbpUtwgbfQ4J6IoQ/viewform";
+
+fn open_external_url(url: &str) {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let _ = std::process::Command::new("rundll32.exe")
+            .args(["url.dll,FileProtocolHandler", url])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open").arg(url).spawn();
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    }
+}
+
 /// Shared handler for pointer-down inside the floating settings panel (Windows & macOS).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn handle_panel_down(
@@ -249,6 +272,10 @@ pub(super) fn handle_panel_down(
         PanelTarget::HeaderDrag => {
             panel.drag = DragMode::MovePanel;
             fx.start_window_drag = true;
+            fx.panel_dirty = true;
+        }
+        PanelTarget::FeedbackBtn => {
+            open_external_url(FEEDBACK_FORM_URL);
             fx.panel_dirty = true;
         }
         PanelTarget::LangBtn => {
@@ -353,8 +380,10 @@ pub(super) fn handle_panel_down(
             sync_panel_state(panel, pet, sound_bank.enabled, *manual_loading);
             if sound_bank.enabled {
                 let preview_cue = match pet.active().kind() {
-                    SpeciesKind::Sparrow => SoundCue::Chirp,
-                    _ => SoundCue::Meow,
+                    SpeciesKind::Cat => SoundCue::Meow,
+                    SpeciesKind::Sparrow => SoundCue::BirdChirp(pet.sparrow_variant),
+                    SpeciesKind::RedPanda => SoundCue::Chirp,
+                    SpeciesKind::Shark => SoundCue::PawTap,
                 };
                 sound_bank.play(preview_cue);
             } else {

@@ -994,3 +994,104 @@ fn verify_solid_layered_cats_heterochromia_and_giant_scale() {
     let opaque_px = big_pm.pixels().iter().filter(|p| p.alpha() > 200).count();
     assert!(opaque_px > 60_000, "Giant 450% cat should render large crisp opaque body, got {opaque_px} px");
 }
+
+#[test]
+fn verify_maine_coon_perf_shark_fast_swim_and_feedback_panel() {
+    use std::time::Instant;
+    use crate::species::appearance::ColorSlot;
+    use crate::species::shark::{SharkController, SharkState, SharkVariant};
+    use crate::ui::{
+        hit_test, render_panel, DragMode, Lang, PanelState, PanelTab, PanelTarget, PANEL_H, PANEL_W,
+    };
+
+    // 1. Measure real Maine Coon render frame time at default 100% scale (SCALE_LARGE = 1.28)
+    let start = Vec2::new(500.0, 500.0);
+    let mut mc = CatController::new(start);
+    mc.coat = Coat::MaineCoon;
+    mc.scale = SCALE_LARGE;
+    mc.reset_stance(0.58);
+    step(&mut mc, 0.25);
+    let pose = mc.evaluate_pose();
+    let app = AppearanceConfig::default();
+    let mut pm = Pixmap::new(SIZE, SIZE).unwrap();
+    // Warmup
+    render_cat_with_appearance(&mut pm, &pose, Coat::MaineCoon, &app, mc.scale, false);
+    let t0 = Instant::now();
+    const ITERS: u32 = 20;
+    for _ in 0..ITERS {
+        render_cat_with_appearance(&mut pm, &pose, Coat::MaineCoon, &app, mc.scale, false);
+    }
+    let avg_ms = t0.elapsed().as_secs_f64() * 1000.0 / ITERS as f64;
+    println!("Maine Coon release frame time (avg over {ITERS} frames): {avg_ms:.2} ms (~{:.0} FPS)", 1000.0 / avg_ms);
+    assert!(avg_ms < 20.0, "Maine Coon frame time too slow: {avg_ms:.2} ms");
+
+    // 2. Verify Shark FastSwim uses 2x Cat run speed criteria (> 1040 enter, > 820 stay) & dives!
+    let mut sh = SharkController::new(start);
+    sh.set_variant(SharkVariant::Classic);
+    sh.pos = start;
+    // Moderate chase (~700 px/s) must STAY in normal Swim (NOT FastSwim!)
+    sh.on_mouse_move(start.add(Vec2::new(155.0, 0.0)));
+    for _ in 0..20 {
+        sh.update(0.016);
+        assert!(
+            !matches!(sh.state, SharkState::FastSwim),
+            "Moderate speed ({:.0}) should NOT trigger FastSwim (> 1040 required)",
+            sh.vel.len()
+        );
+    }
+    // Distant fast cursor chase (> 1040 px/s) MUST enter FastSwim & dive!
+    sh.pos = start;
+    sh.on_mouse_move(start.add(Vec2::new(900.0, 0.0)));
+    let mut entered_fast = false;
+    let mut max_submerge = 0.0_f32;
+    for _ in 0..45 {
+        sh.update(0.016);
+        if matches!(sh.state, SharkState::FastSwim) {
+            entered_fast = true;
+        }
+        max_submerge = max_submerge.max(sh.submerge_blend);
+    }
+    assert!(entered_fast, "Shark should enter FastSwim when chasing distant cursor (speed > 1040)");
+    assert!(max_submerge > 0.65, "Shark should dive beneath waterline during FastSwim (submerge={max_submerge:.2})");
+    // Slow down near cursor -> smoothly surfaces back to normal Swim/Idle
+    sh.pos = sh.cursor.sub(Vec2::new(30.0, 0.0));
+    sh.vel = Vec2::default();
+    for _ in 0..35 {
+        sh.update(0.016);
+    }
+    assert!(!matches!(sh.state, SharkState::FastSwim), "Shark should exit FastSwim once slowed down");
+    assert!(sh.submerge_blend < 0.35, "Shark should surface after exiting FastSwim");
+
+    // 3. Verify Feedback pill button hit-test & render panel preview
+    let target = hit_test(260.0, 35.0, PanelTab::General, SpeciesKind::Cat, false, None);
+    assert_eq!(target, PanelTarget::FeedbackBtn, "Header feedback pill hit-test failed: {target:?}");
+    let pstate = PanelState {
+        lang: Lang::ZhTw,
+        lang_menu_open: false,
+        radial_species: None,
+        radial_anim: 0.0,
+        tab: PanelTab::General,
+        species: SpeciesKind::Cat,
+        coat: Coat::MaineCoon,
+        shark_variant: SharkVariant::Classic,
+        sparrow_variant: crate::species::sparrow::SparrowVariant::TreeSparrow,
+        drag_style: crate::species::cat::DragStyle::YarnBall,
+        appearance: app,
+        active_slot: ColorSlot::Fur,
+        hsv: (0.0, 0.0, 0.5),
+        scale: SCALE_LARGE,
+        editing_size: false,
+        size_input_buf: [0; 4],
+        size_input_len: 0,
+        paused: false,
+        show_dot: true,
+        sound_enabled: false,
+        manual_load: false,
+        show_bones: false,
+        hover: PanelTarget::FeedbackBtn,
+        drag: DragMode::None,
+    };
+    let mut panel_pm = Pixmap::new(PANEL_W * 2, PANEL_H * 2).unwrap();
+    render_panel(&mut panel_pm, &pstate, 2.0);
+    panel_pm.save_png(out_dir().join("v061_panel_feedback.png")).unwrap();
+}

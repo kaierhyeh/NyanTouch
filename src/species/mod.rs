@@ -43,6 +43,8 @@ pub enum SoundCue {
     Purr,
     PawTap,
     Chirp,
+    /// Real bird chirp exclusively assigned per `SparrowVariant` voice bank.
+    BirdChirp(sparrow::SparrowVariant),
 }
 
 /// Object-safe plugin contract shared by every desktop companion animal in **にゃんタッチ (NyanTouch)**.

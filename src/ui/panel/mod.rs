@@ -111,6 +111,7 @@ pub enum PanelTarget {
     None,
     OutsideCard,
     HeaderDrag,
+    FeedbackBtn,
     LangBtn,
     LangOption(Lang),
     Tab(PanelTab),
@@ -234,12 +235,16 @@ impl PanelState {
 
 pub const ALL_LANGS: [Lang; 3] = [Lang::ZhTw, Lang::En, Lang::Ja];
 
-pub(super) const LANG_BTN_W: f32 = 88.0;
-pub(super) const LANG_BTN_X: f32 = CARD_X + CARD_W - 106.0;
+pub(super) const LANG_BTN_W: f32 = 76.0;
+pub(super) const LANG_BTN_X: f32 = CARD_X + CARD_W - 92.0;
 pub(super) const LANG_BTN_Y: f32 = CARD_Y + 15.0;
 pub(super) const LANG_BTN_H: f32 = 30.0;
+pub(super) const FEEDBACK_BTN_W: f32 = 66.0;
+pub(super) const FEEDBACK_BTN_X: f32 = LANG_BTN_X - FEEDBACK_BTN_W - 6.0;
+pub(super) const FEEDBACK_BTN_Y: f32 = LANG_BTN_Y;
+pub(super) const FEEDBACK_BTN_H: f32 = LANG_BTN_H;
 pub(super) const LANG_MENU_W: f32 = 108.0;
-pub(super) const LANG_MENU_X: f32 = CARD_X + CARD_W - 126.0;
+pub(super) const LANG_MENU_X: f32 = CARD_X + CARD_W - 124.0;
 pub(super) const LANG_MENU_Y: f32 = LANG_BTN_Y + LANG_BTN_H + 5.0;
 pub(super) const LANG_OPT_H: f32 = 30.0;
 
@@ -393,13 +398,16 @@ pub fn hit_test(
         return PanelTarget::OutsideCard;
     }
 
-    // Header language dropdown trigger pill
+    // Header feedback & language dropdown trigger pills
+    if rect_contains(FEEDBACK_BTN_X, FEEDBACK_BTN_Y, FEEDBACK_BTN_W, FEEDBACK_BTN_H, x, y) {
+        return PanelTarget::FeedbackBtn;
+    }
     if rect_contains(LANG_BTN_X, LANG_BTN_Y, LANG_BTN_W, LANG_BTN_H, x, y) {
         return PanelTarget::LangBtn;
     }
 
-    // Draggable header bar (left of language pill, above segmented tab bar)
-    if rect_contains(CARD_X + 6.0, CARD_Y + 2.0, LANG_BTN_X - CARD_X - 10.0, TAB_Y - CARD_Y - 6.0, x, y) {
+    // Draggable header bar (left of feedback pill, above segmented tab bar)
+    if rect_contains(CARD_X + 6.0, CARD_Y + 2.0, FEEDBACK_BTN_X - CARD_X - 10.0, TAB_Y - CARD_Y - 6.0, x, y) {
         return PanelTarget::HeaderDrag;
     }
 

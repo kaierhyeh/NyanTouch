@@ -10,108 +10,81 @@ use crate::render::sdf::{
 use super::rgba_clamped;
 use crate::species::shark::SharkRigPose;
 
-/// Draws frothy V-shaped speedboat bow-wave splash & trailing ocean wake plumes (Image #8!)
-/// spawning ONLY as the dorsal fin glides through the water!
+/// Draws subtle organic water ripples & turbulent wake foam behind the gliding dorsal fin
+/// (white V-wake ribbons removed for a cleaner minimal sticker silhouette!).
 pub(super) fn draw_water_ripples(pixmap: &mut Pixmap, pose: &SharkRigPose, origin: Vec2, s: f32) {
     if pose.ripples.is_empty() {
         return;
     }
 
-    // 1. Expanding left & right V-wake foam plumes trailing behind each movement sample
+    let dyn_mul = if pose.is_fast_swim { 1.24 } else { 1.0 };
+
     for (idx, rip) in pose.ripples.iter().enumerate() {
-        let a = (rip.alpha * 0.88).clamp(0.0, 1.0);
+        let a = (rip.alpha * if pose.is_fast_swim { 0.94 } else { 0.84 }).clamp(0.0, 1.0);
         if a <= 0.02 {
             continue;
         }
         let fwd = rip.dir_xz.normalized();
         let right = Vec2::new(-fwd.y, fwd.x);
-        let spread = lerp(5.0, 28.5, rip.progress.powf(0.82));
-        let trail_back = lerp(2.0, 16.5, rip.progress);
+        let spread = lerp(4.0, 22.0 * dyn_mul, rip.progress.powf(0.84));
+        let trail_back = lerp(1.5, 13.0 * dyn_mul, rip.progress);
 
-        let aqua = rgba_clamped(0.18, 0.56, 0.82, a * 0.82);
-        let foam = rgba_clamped(0.98, 0.995, 1.0, a * 0.96);
+        let aqua = rgba_clamped(0.22, 0.60, 0.84, a * if pose.is_fast_swim { 0.72 } else { 0.62 });
+        let foam = rgba_clamped(0.96, 0.99, 1.0, a * if pose.is_fast_swim { 0.92 } else { 0.82 });
 
+        // Idle (`DorsalCruise`): expanding elliptical aqua ripple ring + sea-spray droplets.
+        // Running (`FastSwim`): circular ripple ring REMOVED — crisp dynamic sea-spray droplets only!
+        if !pose.is_fast_swim {
+            let wash_xz = rip.world_xz.sub(fwd.scale(trail_back * 0.65));
+            let wp = project(Vec3::new(wash_xz.x, pose.water_y, wash_xz.y), origin, s);
+            let wr = lerp(4.0, 11.5, rip.progress) * s;
+            stroke_ellipse_rot(
+                pixmap,
+                wp.x,
+                wp.y,
+                wr,
+                wr * 0.44,
+                0.0,
+                lerp(1.7, 0.85, rip.progress) * s,
+                aqua,
+            );
+        }
+
+        let drop_arc = if pose.is_fast_swim { 4.2 } else { 2.4 };
         for side in [-1.0_f32, 1.0_f32] {
-            let p_in_xz = rip
+            let jitter = ((idx as f32 * 2.17 + side) * 3.1).sin() * 2.6 * dyn_mul;
+            let drop_xz = rip
                 .world_xz
-                .sub(fwd.scale(trail_back * 0.40))
-                .add(right.scale(side * spread * 0.45));
-            let p_out_xz = rip
-                .world_xz
-                .sub(fwd.scale(trail_back))
-                .add(right.scale(side * spread));
-            let p_mid_xz = p_in_xz
-                .lerp(p_out_xz, 0.5)
-                .add(right.scale(side * 2.4));
-
-            let p0 = project(Vec3::new(p_in_xz.x, pose.water_y, p_in_xz.y), origin, s);
-            let pm = project(Vec3::new(p_mid_xz.x, pose.water_y + 1.0, p_mid_xz.y), origin, s);
-            let p1 = project(Vec3::new(p_out_xz.x, pose.water_y, p_out_xz.y), origin, s);
-
-            let base_w = lerp(4.6, 1.8, rip.progress) * s;
-            stroke_quad_masked(pixmap, (p0.x, p0.y), (pm.x, pm.y), (p1.x, p1.y), base_w * 1.60, aqua, None);
-            stroke_quad_masked(pixmap, (p0.x, p0.y), (pm.x, pm.y), (p1.x, p1.y), base_w * 0.92, foam, None);
-
-            // Frothy bubbly sea-spray droplets kicking off the outer V-wake crest!
-            let jitter = ((idx as f32 * 2.17 + side) * 3.1).sin() * 3.2;
-            let drop_xz = p_out_xz.add(right.scale(side * (3.2 + jitter.abs()))).sub(fwd.scale(1.6));
+                .sub(fwd.scale(trail_back * 0.85))
+                .add(right.scale(side * (spread * 0.72 + jitter.abs())));
             let dp = project(
-                Vec3::new(drop_xz.x, pose.water_y + (1.0 - rip.progress) * 3.2, drop_xz.y),
+                Vec3::new(drop_xz.x, pose.water_y + (1.0 - rip.progress) * drop_arc, drop_xz.y),
                 origin,
                 s,
             );
-            let dr = lerp(2.6, 1.0, rip.progress) * s;
-            fill_circle(pixmap, dp.x, dp.y, dr + 0.85 * s, aqua);
+            let dr = lerp(2.1 * dyn_mul, 0.85, rip.progress) * s;
+            fill_circle(pixmap, dp.x, dp.y, dr + 0.65 * s, aqua);
             fill_circle(pixmap, dp.x, dp.y, dr, foam);
-        }
-
-        // Turbulent central whitewater wash right behind the fin
-        let wash_xz = rip.world_xz.sub(fwd.scale(trail_back * 0.85));
-        let wp = project(Vec3::new(wash_xz.x, pose.water_y, wash_xz.y), origin, s);
-        let wr = lerp(3.4, 5.2, rip.progress) * s;
-        fill_ellipse_rot(
-            pixmap,
-            wp.x,
-            wp.y,
-            wr,
-            wr * 0.48,
-            0.0,
-            rgba_clamped(0.92, 0.98, 1.0, a * 0.45),
-            None,
-        );
-    }
-
-    // 2. Continuous crisp V-shaped bow-wave ribbons connecting recent wake crests
-    if pose.ripples.len() >= 2 {
-        for side in [-1.0_f32, 1.0_f32] {
-            for i in 0..pose.ripples.len() - 1 {
-                let r0 = pose.ripples[i];
-                let r1 = pose.ripples[i + 1];
-                let a = (r0.alpha.min(r1.alpha) * 0.78).clamp(0.0, 1.0);
-                if a <= 0.04 {
-                    continue;
-                }
-                let f0 = r0.dir_xz.normalized();
-                let rt0 = Vec2::new(-f0.y, f0.x);
-                let sp0 = lerp(4.0, 21.0, r0.progress.powf(0.85));
-                let xz0 = r0.world_xz.sub(f0.scale(lerp(1.0, 9.0, r0.progress))).add(rt0.scale(side * sp0));
-
-                let f1 = r1.dir_xz.normalized();
-                let rt1 = Vec2::new(-f1.y, f1.x);
-                let sp1 = lerp(4.0, 21.0, r1.progress.powf(0.85));
-                let xz1 = r1.world_xz.sub(f1.scale(lerp(1.0, 9.0, r1.progress))).add(rt1.scale(side * sp1));
-
-                let p0 = project(Vec3::new(xz0.x, pose.water_y, xz0.y), origin, s);
-                let p1 = project(Vec3::new(xz1.x, pose.water_y, xz1.y), origin, s);
-                let w = lerp(3.2, 1.3, 0.5 * (r0.progress + r1.progress)) * s;
-                stroke_line_masked(pixmap, p0.x, p0.y, p1.x, p1.y, w * 1.45, rgba_clamped(0.32, 0.68, 0.88, a * 0.65), None);
-                stroke_line_masked(pixmap, p0.x, p0.y, p1.x, p1.y, w * 0.78, rgba_clamped(0.97, 0.99, 1.0, a * 0.92), None);
-            }
         }
     }
 }
 
-/// Draws crisp frothy white bow-wave splash arcs kicking up right at the slicing dorsal fin & tail tip!
+/// Computes the exact 3D point where segment `a -> b` crosses horizontal plane `y = water_y`.
+fn intersect_waterline(a: Vec3, b: Vec3, water_y: f32) -> Option<Vec3> {
+    let dy = b.y - a.y;
+    if dy.abs() < 1e-4 {
+        return None;
+    }
+    let t = (water_y - a.y) / dy;
+    if (0.0..=1.0).contains(&t) {
+        Some(a.lerp(b, t))
+    } else {
+        None
+    }
+}
+
+/// Draws crisp frothy waterline collars & spray droplets anchored EXACTLY where the dorsal fin
+/// and caudal tail fin intersect `y = pose.water_y` (white V-wings removed!).
 pub(super) fn draw_waterline_foam(pixmap: &mut Pixmap, pose: &SharkRigPose, origin: Vec2, s: f32) {
     if pose.submerge < 0.30 {
         return;
@@ -119,82 +92,110 @@ pub(super) fn draw_waterline_foam(pixmap: &mut Pixmap, pose: &SharkRigPose, orig
     let a = ((pose.submerge - 0.30) / 0.70).clamp(0.0, 1.0);
     let fwd_3d = Vec3::new(pose.yaw.cos(), 0.0, pose.yaw.sin());
     let right_3d = Vec3::new(-pose.yaw.sin(), 0.0, pose.yaw.cos());
-    let fin_base = Vec3::new(pose.spine[3].x, pose.water_y, pose.spine[3].z);
-    let foam_white = rgba_clamped(0.98, 0.995, 1.0, 0.96 * a);
-    let foam_aqua = rgba_clamped(0.28, 0.66, 0.88, 0.82 * a);
+    let fast = pose.is_fast_swim;
+    let foam_white = rgba_clamped(0.98, 0.995, 1.0, (if fast { 0.98 } else { 0.94 }) * a);
+    let foam_aqua = rgba_clamped(0.28, 0.66, 0.88, (if fast { 0.88 } else { 0.78 }) * a);
+    let wave = (pose.fx_phase * if fast { 9.5 } else { 5.0 }).sin() * (if fast { 1.35 } else { 0.9 }) * s;
 
-    // Energetic twin bow-wave spray wings bursting forward-and-outward from the slicing dorsal fin!
-    let bow_tip = fin_base.add(fwd_3d.scale(6.8));
-    let bt_p = project(bow_tip, origin, s);
+    // 1. Exact dorsal fin waterline intersection (midpoint of leading & trailing edge crossings)
+    let d_lead = intersect_waterline(pose.dorsal[0], pose.dorsal[1], pose.water_y)
+        .or_else(|| intersect_waterline(pose.dorsal[1], pose.dorsal[2], pose.water_y));
+    let d_trail = intersect_waterline(pose.dorsal[4], pose.dorsal[3], pose.water_y)
+        .or_else(|| intersect_waterline(pose.dorsal[3], pose.dorsal[2], pose.water_y));
+    let fin_hit = match (d_lead, d_trail) {
+        (Some(l), Some(t)) => l.lerp(t, 0.5),
+        (Some(l), None) => l,
+        (None, Some(t)) => t,
+        (None, None) => Vec3::new(pose.spine[3].x, pose.water_y, pose.spine[3].z),
+    };
+
+    // Lively droplets kicking off the slicing dorsal fin (idle splash aesthetic, livelier & higher arcs during FastSwim!)
+    let drop_count = if fast { 3 } else { 2 };
+    let drop_rate = if fast { 6.6 } else { 4.2 };
+    let drop_h = if fast { 8.4 } else { 5.5 };
+    let drop_spread_max = if fast { 13.8 } else { 10.5 };
     for side in [-1.0_f32, 1.0_f32] {
-        let crest_mid = fin_base
-            .add(fwd_3d.scale(0.6))
-            .add(right_3d.scale(side * 7.8))
-            .add(Vec3::new(0.0, 3.8 + (pose.fx_phase * 7.5 + side).sin() * 1.1, 0.0));
-        let crest_tail = fin_base
-            .add(fwd_3d.scale(-11.5))
-            .add(right_3d.scale(side * 12.8))
-            .add(Vec3::new(0.0, 0.6, 0.0));
-        let pm = project(crest_mid, origin, s);
-        let pt = project(crest_tail, origin, s);
-
-        stroke_quad_masked(pixmap, (bt_p.x, bt_p.y), (pm.x, pm.y), (pt.x, pt.y), 4.4 * s, foam_aqua, None);
-        stroke_quad_masked(pixmap, (bt_p.x, bt_p.y), (pm.x, pm.y), (pt.x, pt.y), 2.5 * s, foam_white, None);
-
-        // Two flying spray droplets arching off the bow-wave crest
-        for k in 0..2 {
-            let phase = (pose.fx_phase * 4.2 + k as f32 * 0.5 + if side > 0.0 { 0.25 } else { 0.0 }).fract();
-            let drop_w = fin_base
-                .add(fwd_3d.scale(lerp(3.5, -5.0, phase)))
-                .add(right_3d.scale(side * lerp(4.5, 12.5, phase)))
-                .add(Vec3::new(0.0, (phase * std::f32::consts::PI).sin() * 6.5 + 1.2, 0.0));
+        for k in 0..drop_count {
+            let phase = (pose.fx_phase * drop_rate
+                + k as f32 / drop_count as f32
+                + if side > 0.0 { 0.25 } else { 0.0 })
+            .fract();
+            let drop_w = fin_hit
+                .add(fwd_3d.scale(lerp(2.5, if fast { -7.5 } else { -5.0 }, phase)))
+                .add(right_3d.scale(side * lerp(3.5, drop_spread_max, phase)))
+                .add(Vec3::new(0.0, (phase * std::f32::consts::PI).sin() * drop_h + 1.0, 0.0));
             let dp = project(drop_w, origin, s);
-            let dr = (2.1 - phase * 1.0) * s;
+            let dr = ((if fast { 2.25 } else { 1.9 }) - phase * 0.95) * s;
             let da = (1.0 - phase) * a;
-            fill_circle(pixmap, dp.x, dp.y, dr + 0.7 * s, rgba_clamped(0.32, 0.68, 0.88, da * 0.75));
-            fill_circle(pixmap, dp.x, dp.y, dr, rgba_clamped(0.98, 0.995, 1.0, da * 0.95));
+            fill_circle(pixmap, dp.x, dp.y, dr + 0.65 * s, rgba_clamped(0.32, 0.68, 0.88, da * 0.76));
+            fill_circle(pixmap, dp.x, dp.y, dr, rgba_clamped(0.98, 0.995, 1.0, da * 0.96));
         }
     }
 
-    // Frothy base collar + slicing tail tip splash
-    let dp = project(fin_base, origin, s);
-    let wave = (pose.fx_phase * 5.0).sin() * 0.9 * s;
+    let dp = project(fin_hit, origin, s);
+    let col_w = if fast { 13.6 } else { 11.5 };
     stroke_quad_masked(
         pixmap,
-        (dp.x - 12.5 * s, dp.y + 1.4 * s),
-        (dp.x, dp.y + 3.4 * s + wave),
-        (dp.x + 12.5 * s, dp.y + 1.4 * s),
-        2.6 * s,
-        foam_white,
-        None,
-    );
-
-    let tp = project(
-        Vec3::new(pose.caudal[2].x, pose.water_y, pose.caudal[2].z),
-        origin,
-        s,
-    );
-    stroke_quad_masked(
-        pixmap,
-        (tp.x - 6.8 * s, tp.y + 1.2 * s),
-        (tp.x, tp.y + 2.6 * s - wave * 0.6),
-        (tp.x + 6.8 * s, tp.y + 1.2 * s),
-        2.3 * s,
+        (dp.x - col_w * s, dp.y + 1.2 * s),
+        (dp.x, dp.y + (if fast { 3.6 } else { 3.0 }) * s + wave),
+        (dp.x + col_w * s, dp.y + 1.2 * s),
+        (if fast { 3.7 } else { 3.2 }) * s,
         foam_aqua,
         None,
     );
     stroke_quad_masked(
         pixmap,
-        (tp.x - 5.4 * s, tp.y + 1.0 * s),
-        (tp.x, tp.y + 2.0 * s - wave * 0.6),
-        (tp.x + 5.4 * s, tp.y + 1.0 * s),
-        1.3 * s,
+        (dp.x - (col_w - 1.3) * s, dp.y + 1.0 * s),
+        (dp.x, dp.y + (if fast { 3.0 } else { 2.5 }) * s + wave),
+        (dp.x + (col_w - 1.3) * s, dp.y + 1.0 * s),
+        (if fast { 2.15 } else { 1.8 }) * s,
         foam_white,
         None,
     );
+
+    // 2. Exact caudal tail fin waterline intersection! (Plus crisp tail spray droplets during FastSwim!)
+    let tail_hit = intersect_waterline(pose.caudal[0], pose.caudal[1], pose.water_y)
+        .or_else(|| intersect_waterline(pose.caudal[1], pose.caudal[2], pose.water_y));
+    if let Some(th) = tail_hit {
+        if fast {
+            for side in [-1.0_f32, 1.0_f32] {
+                let phase = (pose.fx_phase * 7.2 + if side > 0.0 { 0.48 } else { 0.0 }).fract();
+                let drop_w = th
+                    .add(fwd_3d.scale(lerp(0.5, -6.2, phase)))
+                    .add(right_3d.scale(side * lerp(2.2, 8.8, phase)))
+                    .add(Vec3::new(0.0, (phase * std::f32::consts::PI).sin() * 5.6 + 0.8, 0.0));
+                let dp_t = project(drop_w, origin, s);
+                let dr = (1.75 - phase * 0.75) * s;
+                let da = (1.0 - phase) * a;
+                fill_circle(pixmap, dp_t.x, dp_t.y, dr + 0.55 * s, rgba_clamped(0.32, 0.68, 0.88, da * 0.72));
+                fill_circle(pixmap, dp_t.x, dp_t.y, dr, rgba_clamped(0.98, 0.995, 1.0, da * 0.94));
+            }
+        }
+        let tp = project(th, origin, s);
+        let tw = if fast { 8.2 } else { 6.8 };
+        stroke_quad_masked(
+            pixmap,
+            (tp.x - tw * s, tp.y + 1.0 * s),
+            (tp.x, tp.y + (if fast { 2.8 } else { 2.4 }) * s - wave * 0.6),
+            (tp.x + tw * s, tp.y + 1.0 * s),
+            (if fast { 2.8 } else { 2.4 }) * s,
+            foam_aqua,
+            None,
+        );
+        stroke_quad_masked(
+            pixmap,
+            (tp.x - (tw - 1.4) * s, tp.y + 0.8 * s),
+            (tp.x, tp.y + (if fast { 2.2 } else { 1.9 }) * s - wave * 0.6),
+            (tp.x + (tw - 1.4) * s, tp.y + 0.8 * s),
+            (if fast { 1.65 } else { 1.35 }) * s,
+            foam_white,
+            None,
+        );
+    }
 }
 
-/// Draws comic bite spark burst, barrel-roll water splash arcs, volume bubble, and loading dots.
+/// Draws comic bite spark burst (matching the Cat golden-ray impact burst!), barrel-roll splash arcs,
+/// volume bubble, and loading dots.
 pub(super) fn draw_shark_fx(
     pixmap: &mut Pixmap,
     pose: &SharkRigPose,
@@ -204,29 +205,28 @@ pub(super) fn draw_shark_fx(
 ) {
     let proj = |p: Vec3| project(p, origin, s);
 
-    // 1. Dash & Bite Snap Impact FX: crisp expanding aqua water-burst ring + bubbly splash droplets
-    // right where the snapping jaws clamp over the cursor (replaces old yelling rays!).
+    // 1. Dash & Bite Snap Impact FX: identical crisp white-bordered golden-yellow 3-ray impact burst used by the Cats!
     if let Some((spark_world, alpha)) = pose.fx_bite_spark {
         let a = alpha.clamp(0.0, 1.0);
-        let sp = proj(spark_world);
-        let progress = (1.0 - a).clamp(0.0, 1.0);
-        let white = rgba_clamped(0.98, 0.995, 1.0, a * 0.94);
-        let aqua = rgba_clamped(0.24, 0.72, 0.94, a * 0.90);
-        let ring_r = (5.0 + progress * 12.0) * s;
+        let ip = proj(spark_world);
+        let center = spine_p[1];
+        let outline = rgba_clamped(0.96, 0.96, 0.95, a);
+        let gold = rgba_clamped(0.96, 0.78, 0.22, a);
 
-        // Crisp concentric chomp splash ring right at bite point
-        stroke_ellipse_rot(pixmap, sp.x, sp.y, ring_r, ring_r * 0.78, 0.0, 3.0 * s, white);
-        stroke_ellipse_rot(pixmap, sp.x, sp.y, ring_r, ring_r * 0.78, 0.0, 1.5 * s, aqua);
+        let dx = ip.x - center.x;
+        let dy = ip.y - center.y;
+        let base_ang = dy.atan2(dx);
 
-        // 6 lively water-splash droplets bursting outward from the chomp snap!
-        for i in 0..6 {
-            let ang = i as f32 * (TAU / 6.0) + 0.35;
-            let dist = (6.0 + progress * 15.0 + (i % 2) as f32 * 2.5) * s;
-            let dx = sp.x + ang.cos() * dist;
-            let dy = sp.y + ang.sin() * dist * 0.80;
-            let dr = (2.1 - progress * 0.9) * s;
-            fill_circle(pixmap, dx, dy, dr + 0.8 * s, white);
-            fill_circle(pixmap, dx, dy, dr, aqua);
+        for i in 0..3 {
+            let ang = base_ang + (i as f32 - 1.0) * 0.92;
+            let r0 = (11.5 + (1.0 - a) * 5.2) * s;
+            let r1 = r0 + 5.2 * s;
+            let x0 = ip.x + ang.cos() * r0;
+            let y0 = ip.y + ang.sin() * r0;
+            let x1 = ip.x + ang.cos() * r1;
+            let y1 = ip.y + ang.sin() * r1;
+            stroke_line_masked(pixmap, x0, y0, x1, y1, 2.7 * s, outline, None);
+            stroke_line_masked(pixmap, x0, y0, x1, y1, 1.95 * s, gold, None);
         }
     }
 
@@ -384,20 +384,21 @@ pub(super) fn draw_shark_bones_overlay(
         dot(pixmap, p, c_green);
     }
 
-    // 8-node spine
-    for i in 0..spine_p.len() - 1 {
+    // 15-joint articulated flexible spine
+    let smooth_p: Vec<Projected> = pose.spine_smooth.iter().map(|&p| proj(p)).collect();
+    for i in 0..smooth_p.len() - 1 {
         stroke_line_masked(
             pixmap,
-            spine_p[i].x,
-            spine_p[i].y,
-            spine_p[i + 1].x,
-            spine_p[i + 1].y,
+            smooth_p[i].x,
+            smooth_p[i].y,
+            smooth_p[i + 1].x,
+            smooth_p[i + 1].y,
             bw,
             c_yellow,
             None,
         );
     }
-    for &sp in spine_p {
+    for &sp in &smooth_p {
         dot(pixmap, sp, c_yellow);
     }
 }

@@ -11,9 +11,10 @@ use super::overlays::render_overlays;
 use super::render_style::render_style_tab;
 use super::{
     card_height_for, footer_y_for, species_style_count, DragMode, Lang, PanelState, PanelTab,
-    PanelTarget, CARD_R, CARD_W, CARD_X, CARD_Y, DRAG_ROW_Y, LANG_BTN_H, LANG_BTN_W, LANG_BTN_X,
-    LANG_BTN_Y, SCALE_MAX, SCALE_MIN, SIZE_HDR_Y, SLIDER_X0, SLIDER_X1, SLIDER_Y_GEN,
-    SPECIES_ROW_H, SPECIES_ROW_Y, TAB_H, TAB_Y, TOGGLE_BAR_H, TOGGLE_BAR_Y,
+    PanelTarget, CARD_R, CARD_W, CARD_X, CARD_Y, DRAG_ROW_Y, FEEDBACK_BTN_H, FEEDBACK_BTN_W,
+    FEEDBACK_BTN_X, FEEDBACK_BTN_Y, LANG_BTN_H, LANG_BTN_W, LANG_BTN_X, LANG_BTN_Y, SCALE_MAX,
+    SCALE_MIN, SIZE_HDR_Y, SLIDER_X0, SLIDER_X1, SLIDER_Y_GEN, SPECIES_ROW_H, SPECIES_ROW_Y,
+    TAB_H, TAB_Y, TOGGLE_BAR_H, TOGGLE_BAR_Y,
 };
 
 pub fn render_panel(pm: &mut Pixmap, state: &PanelState, dpi_scale: f32) {
@@ -102,6 +103,55 @@ pub fn render_panel(pm: &mut Pixmap, state: &PanelState, dpi_scale: f32) {
         Align::Left,
         ink_sub,
         FontFamily::SegoeUi,
+    );
+
+    // Compact Feedback link pill right beside the Language selector (opens user's Google Form!)
+    let fb_hovered = state.hover == PanelTarget::FeedbackBtn;
+    let fb_bg = if fb_hovered {
+        Color::from_rgba8(254, 246, 228, 255)
+    } else {
+        Color::from_rgba8(245, 247, 251, 255)
+    };
+    fill_rrect(
+        pm,
+        sc(FEEDBACK_BTN_X),
+        sc(FEEDBACK_BTN_Y),
+        sc(FEEDBACK_BTN_W),
+        sc(FEEDBACK_BTN_H),
+        sc(15.0),
+        fb_bg,
+    );
+    stroke_rrect(
+        pm,
+        sc(FEEDBACK_BTN_X),
+        sc(FEEDBACK_BTN_Y),
+        sc(FEEDBACK_BTN_W),
+        sc(FEEDBACK_BTN_H),
+        sc(15.0),
+        sc(1.0),
+        if fb_hovered {
+            Color::from_rgba8(232, 158, 32, 255)
+        } else {
+            Color::from_rgba8(218, 223, 234, 255)
+        },
+    );
+    let fb_txt = match state.lang {
+        Lang::ZhTw => "意見回饋",
+        Lang::En => "Feedback",
+        Lang::Ja => "ご意見",
+    };
+    draw_text(
+        pm,
+        fb_txt,
+        si(FEEDBACK_BTN_X + 2.0),
+        si(FEEDBACK_BTN_Y),
+        si(FEEDBACK_BTN_W - 4.0),
+        si(FEEDBACK_BTN_H),
+        si(11.5),
+        true,
+        Align::Center,
+        if fb_hovered { (172, 106, 12, 255) } else { (78, 86, 104, 255) },
+        ui_font,
     );
 
     let lang_bg = if state.lang_menu_open {

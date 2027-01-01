@@ -103,11 +103,10 @@ fn shark_behaviors_swave_bite_barrel_roll_and_dorsal_idle() {
         "S-wave tail deflection too small: min={min_tail_z:.2}, max={max_tail_z:.2}"
     );
 
-    // 2. Click -> physical hydro-dash with wide open mouth -> chomp snap impact splash on cursor!
+    // 2. Click -> swift continuous Dash & Bite straight through cursor (NO jump, NO pause!)
     let mut bite = SharkController::new(start);
-    let init_dist = bite.cursor.sub(bite.pos).len();
     bite.on_click(PawSide::Left);
-    step(&mut bite, 0.18);
+    step(&mut bite, 0.12);
     let bp_dash = bite.evaluate_pose();
     assert!(
         matches!(bite.state, SharkState::Bite { .. }),
@@ -115,21 +114,24 @@ fn shark_behaviors_swave_bite_barrel_roll_and_dorsal_idle() {
         bite.state
     );
     assert!(
-        bp_dash.mouth_open > 0.75,
-        "Expected wide open mouth during Dash & Bite lunge, got {:.2}",
+        bp_dash.mouth_open > 0.70,
+        "Expected wide open mouth during swift Dash & Bite, got {:.2}",
         bp_dash.mouth_open
     );
-    // Advance to the chomp snap impact right over the cursor!
-    step(&mut bite, 0.12);
-    let dash_dist = bite.cursor.sub(bite.pos).len();
-    assert!(
-        dash_dist < init_dist - 10.0,
-        "Expected shark to dash closer to cursor: init_dist={init_dist:.1}, dash_dist={dash_dist:.1}"
-    );
+    // Advance to the chomp snap right as jaws cross the cursor at peak speed (`u = 0.38`)!
+    step(&mut bite, 0.05);
     let bp_snap = bite.evaluate_pose();
+    let (spark_world, _) = bp_snap
+        .fx_bite_spark
+        .expect("Expected chomp impact spark FX at bite snap");
+    let s_eff = bite.scale * 1.15 * bp_snap.breach_scale;
+    let spark_proj = crate::math::project(spark_world, Vec2::default(), s_eff);
+    let mouth_screen = bite.pos.add(Vec2::new(spark_proj.x, spark_proj.y));
+    let mouth_err = mouth_screen.sub(bite.cursor).len();
     assert!(
-        bp_snap.fx_bite_spark.is_some(),
-        "Expected aqua chomp impact splash FX at bite snap"
+        mouth_err < 14.0,
+        "Expected shark jaws to bite directly on cursor (< 14px error), got {mouth_err:.1}px (mouth={mouth_screen:?}, cursor={:?})",
+        bite.cursor
     );
 
     // 3. Scroll wheel -> 360° barrel roll progression
@@ -343,6 +345,7 @@ fn generate_shark_snapshot_02_actions() {
                     side: PawSide::Left,
                     start_pos: c.pos,
                     bite_pos: c.cursor,
+                    aim_yaw: 0.82,
                     style: super::BiteStyle::UpwardLunge,
                 };
             }
@@ -356,6 +359,7 @@ fn generate_shark_snapshot_02_actions() {
                     side: PawSide::Right,
                     start_pos: c.pos,
                     bite_pos: c.cursor,
+                    aim_yaw: 0.0,
                     style: super::BiteStyle::JawsBreach,
                 };
             }
@@ -490,5 +494,236 @@ fn generate_shark_snapshot_04_variants() {
 
     sheet
         .save_png(out_dir().join("shark_04_variants.png"))
+        .unwrap();
+}
+
+#[test]
+fn verify_v062_shark_occlusion_and_bite_targeting() {
+    use crate::render::sdf::{stroke_ellipse_rot, stroke_line_masked};
+
+    let start = Vec2::new(500.0, 500.0);
+
+    // 1. Flat horizontal Dash & Bite (NO jumping!): assert mouth hits cursor (< 10 px) & breach_scale == 1.0!
+    let run_flat_bite_to_apex = |variant: SharkVariant,
+                                 start_pos: Vec2,
+                                 cursor: Vec2,
+                                 init_yaw: f32|
+     -> (SharkController, f32) {
+        let mut c = SharkController::new(cursor);
+        c.set_variant(variant);
+        c.pos = start_pos;
+        c.cursor = cursor;
+        c.yaw = init_yaw;
+        c.on_click(PawSide::Left);
+        let dur = match c.state {
+            SharkState::Bite { duration, .. } => duration,
+            _ => panic!("Expected Bite state"),
+        };
+        step(&mut c, dur * 0.38);
+        let pose = c.evaluate_pose();
+        assert!(
+            (pose.breach_scale - 1.0).abs() < 1e-4,
+            "Flat Dash & Bite must NOT jump/zoom vertically (breach_scale={:.3})",
+            pose.breach_scale
+        );
+        let variant_scale = if variant == SharkVariant::WhaleShark {
+            1.70 / 1.28
+        } else {
+            1.0
+        };
+        let s_eff = c.scale * 1.15 * variant_scale;
+        let (spark_w, _) = pose
+            .fx_bite_spark
+            .expect("Missing bite spark at chomp apex");
+        let proj_off = crate::math::project(spark_w, Vec2::default(), s_eff);
+        let mouth_screen = c.pos.add(Vec2::new(proj_off.x, proj_off.y));
+        let err = mouth_screen.sub(c.cursor).len();
+        println!("Flat Dash & Bite check: {variant:?} -> mouth_err = {err:.2} px");
+        assert!(
+            err < 10.0,
+            "{variant:?} flat Dash & Bite missed cursor by {err:.1}px! mouth={mouth_screen:?}, cursor={cursor:?}, pos={:?}",
+            c.pos
+        );
+        (c, err)
+    };
+
+    // 2. Measure flexible 15-joint turning curvature during Walking (Swim) vs Running (FastSwim)!
+    let measure_turn_curve = |fast: bool| -> (SharkController, f32) {
+        let mut c = SharkController::new(start);
+        c.set_variant(SharkVariant::Classic);
+        c.pos = start;
+        c.yaw = 0.0;
+        let lead_dist = if fast { 980.0 } else { 130.0 };
+        // Straight approach (smooth cursor moves so cursor_vel stays realistic!)
+        for _ in 0..22 {
+            c.cursor = c.pos.add(Vec2::new(lead_dist, 0.0));
+            c.cursor_vel = Vec2::default();
+            c.update(0.016);
+        }
+        // Sharp 115-deg turn downward-left so full cartilaginous body-to-tail arc develops cleanly!
+        let mut best_angle = 0.0_f32;
+        for _ in 0..16 {
+            c.cursor = c.pos.add(Vec2::new(-lead_dist * 0.35, lead_dist * 0.94));
+            c.cursor_vel = Vec2::default();
+            c.update(0.016);
+            let p = c.evaluate_pose();
+            let head_v = p.spine_smooth[0].sub(p.spine_smooth[3]);
+            let tail_v = p.spine_smooth[11].sub(p.spine_smooth[14]);
+            let h2 = Vec2::new(head_v.x, head_v.z).normalized();
+            let t2 = Vec2::new(tail_v.x, tail_v.z).normalized();
+            let deg = (h2.x * t2.x + h2.y * t2.y).clamp(-1.0, 1.0).acos().to_degrees();
+            if deg > best_angle {
+                best_angle = deg;
+            }
+        }
+        println!(
+            "Turn curvature ({}): max head-to-tail bend = {best_angle:.1} deg, state={:?}",
+            if fast { "FastSwim" } else { "Swim" },
+            c.state
+        );
+        (c, best_angle)
+    };
+    let (walk_turn, walk_deg) = measure_turn_curve(false);
+    let (run_turn, run_deg) = measure_turn_curve(true);
+    assert!(matches!(walk_turn.state, SharkState::Swim), "Expected Swim state for walk test, got {:?}", walk_turn.state);
+    assert!(matches!(run_turn.state, SharkState::FastSwim), "Expected FastSwim state for run test, got {:?}", run_turn.state);
+    assert!(walk_deg > 40.0 && walk_deg < 115.0, "Walking shark turn bend out of realistic flexible range: {walk_deg:.1} deg");
+    assert!(run_deg > 55.0, "Running shark turn too stiff: run={run_deg:.1} deg (walk={walk_deg:.1} deg)");
+
+    // Render labeled v0.6.3 Interactive Choice Demo Sheet (for user approval BEFORE rebuild!)
+    use crate::ui::text::{draw_text, Align, FontFamily};
+    let tw = 240_u32;
+    let th = 260_u32;
+    let w = tw * 4 + 24;
+    let h = 64 + th * 3 + 16;
+    let mut sheet = Pixmap::new(w, h).unwrap();
+    sheet.fill(Color::from_rgba8(242, 246, 252, 255));
+    draw_text(
+        &mut sheet,
+        "v0.6.3 鯊魚升級選擇 Demo（確認後才重編 NyanTouch.exe）",
+        0, 14, w as i32, 28, 15, true, Align::Center, (22, 36, 56, 255), FontFamily::JhengHei,
+    );
+
+    let draw_row = |s: &mut Pixmap, ry: u32, title: &str| {
+        let mut p = Paint::default();
+        p.set_color(Color::WHITE);
+        s.fill_rect(
+            Rect::from_xywh(12.0, ry as f32 + 4.0, (w - 24) as f32, (th - 8) as f32).unwrap(),
+            &p, Transform::identity(), None,
+        );
+        draw_text(s, title, 22, ry as i32 + 10, (w - 44) as i32, 20, 12, true, Align::Left, (28, 54, 88, 255), FontFamily::JhengHei);
+    };
+
+    // ROW 1: 15-Bone Flexible Turning (Walk vs Run, plus A1 Gentle vs A2 Deep Cartilage Flex!)
+    let ry0 = 64_u32;
+    draw_row(&mut sheet, ry0, "Row 1：15 節軟骨脊椎柔韌轉彎（跑步門檻已加倍：>1040 衝刺 / >820 維持）");
+    let mut walk_a1 = SharkController::new(start);
+    walk_a1.pos = start; walk_a1.yaw = 0.25; walk_a1.turn_bend = 0.72; walk_a1.speed_norm = 0.65;
+    let mut walk_bones = SharkController::new(start);
+    walk_bones.pos = start; walk_bones.yaw = 0.25; walk_bones.turn_bend = 1.15; walk_bones.speed_norm = 0.80; walk_bones.show_bones = true;
+    let r1_tiles = [
+        (render_tile(&walk_a1), "A1 自然優雅（走路 ~60°）"),
+        (render_tile(&walk_turn), "A2 15節柔韌走路實測（推薦）"),
+        (render_tile(&walk_bones), "A2 新增 7 節關節骨架檢視"),
+        (render_tile(&run_turn), "A2 跑步急轉甩尾（>100°）"),
+    ];
+    for (ci, (tile, cap)) in r1_tiles.iter().enumerate() {
+        let tx = 12 + ci as i32 * tw as i32;
+        sheet.draw_pixmap(tx - 40, ry0 as i32 - 22, tile.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
+        draw_text(&mut sheet, cap, tx, ry0 as i32 + th as i32 - 26, tw as i32, 18, 11, true, Align::Center, (66, 74, 88, 255), FontFamily::JhengHei);
+    }
+
+    // ROW 2: Splash Comparison (Idle Splash vs B1 Crisp Dynamic Run Splash vs B2 Lively Spray Run Splash)
+    let ry1 = 64 + th;
+    draw_row(&mut sheet, ry1, "Row 2：跑步水花（改用待機水花美學＋更動感）對照挑選");
+    let mut idle_sp = SharkController::new(start);
+    idle_sp.pos = start;
+    idle_sp.cursor = start.add(Vec2::new(40.0, 0.0));
+    step(&mut idle_sp, 4.8);
+
+    let mut run_b1 = SharkController::new(start);
+    run_b1.pos = start;
+    run_b1.yaw = 0.06;
+    for _ in 0..32 {
+        run_b1.cursor = run_b1.pos.add(Vec2::new(980.0, 45.0));
+        run_b1.cursor_vel = Vec2::default();
+        run_b1.update(0.016);
+    }
+    // B1 (current dynamic idle-style splash)
+    let t_b1 = render_tile(&run_b1);
+    // B1 turning in FastSwim (flex + dynamic splash together!)
+    let t_b1_turn = render_tile(&run_turn);
+    // B2 preview: boost extra droplets & wider ripples on a cloned pose for visual comparison!
+    let mut b2_pose = run_b1.evaluate_pose();
+    let extra_rips: Vec<super::SharkRipple> = b2_pose.ripples.iter().take(6).map(|r| super::SharkRipple {
+        world_xz: r.world_xz.add(Vec2::new(-10.0, 4.0)),
+        dir_xz: r.dir_xz,
+        progress: (r.progress + 0.18).min(0.95),
+        alpha: r.alpha * 0.95,
+    }).collect();
+    b2_pose.ripples.extend(extra_rips);
+    let mut t_b2 = Pixmap::new(SIZE, SIZE).unwrap();
+    render_shark(&mut t_b2, &b2_pose, run_b1.scale, false);
+
+    let r2_tiles = [
+        (render_tile(&idle_sp), "對照：現行待機水花"),
+        (t_b1, "B1 清脆動感跑步水花（推薦）"),
+        (t_b1_turn, "B1 跑步急轉＋動態水花"),
+        (t_b2, "B2 更密更澎湃雙軌漣漪"),
+    ];
+    for (ci, (tile, cap)) in r2_tiles.iter().enumerate() {
+        let tx = 12 + ci as i32 * tw as i32;
+        sheet.draw_pixmap(tx - 40, ry1 as i32 - 22, tile.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
+        draw_text(&mut sheet, cap, tx, ry1 as i32 + th as i32 - 26, tw as i32, 18, 11, true, Align::Center, (66, 74, 88, 255), FontFamily::JhengHei);
+    }
+
+    // ROW 3: Flat Horizontal Dash & Bite (NO Jumping!) C1 Flat Straight vs C2 Slight Side-Roll Snap
+    let ry2 = 64 + th * 2;
+    draw_row(&mut sheet, ry2, "Row 3：無跳躍水平直衝撲咬（紅心＝游標實際位置，jump_y = 0）");
+    let draw_crosshair = |tile: &mut Pixmap, c: &SharkController| {
+        let cx = SIZE as f32 * 0.5 + (c.cursor.x - c.pos.x);
+        let cy = SIZE as f32 * 0.64 + (c.cursor.y - c.pos.y);
+        let red = Color::from_rgba8(232, 34, 48, 255);
+        stroke_ellipse_rot(tile, cx, cy, 8.0, 8.0, 0.0, 2.0, red);
+        stroke_line_masked(tile, cx - 14.0, cy, cx + 14.0, cy, 2.0, red, None);
+        stroke_line_masked(tile, cx, cy - 14.0, cx, cy + 14.0, 2.0, red, None);
+    };
+
+    let (c1_r, e1) = run_flat_bite_to_apex(SharkVariant::Classic, Vec2::new(410.0, 500.0), start, 0.0);
+    let mut t_c1_r = render_tile(&c1_r);
+    draw_crosshair(&mut t_c1_r, &c1_r);
+
+    let (c1_l, e2) = run_flat_bite_to_apex(SharkVariant::Classic, Vec2::new(595.0, 495.0), start, PI);
+    let mut t_c1_l = render_tile(&c1_l);
+    draw_crosshair(&mut t_c1_l, &c1_l);
+
+    let (c1_ws, e3) = run_flat_bite_to_apex(SharkVariant::WhaleShark, Vec2::new(400.0, 500.0), start, 0.0);
+    let mut t_c1_ws = render_tile(&c1_ws);
+    draw_crosshair(&mut t_c1_ws, &c1_ws);
+
+    // C2: Same flat zero-jump dash, with expressive ±0.36 rad side roll showing teeth toward viewer!
+    let mut c2_pose = c1_r.evaluate_pose();
+    c2_pose.roll += 0.36;
+    for r in &mut c2_pose.spine_rolls {
+        *r += 0.36;
+    }
+    let mut t_c2 = Pixmap::new(SIZE, SIZE).unwrap();
+    render_shark(&mut t_c2, &c2_pose, c1_r.scale, false);
+    draw_crosshair(&mut t_c2, &c1_r);
+
+    let r3_tiles = [
+        (t_c1_r, format!("C1 平衝直咬右向（誤差 {e1:.1}px）")),
+        (t_c1_l, format!("C1 平衝直咬左向（誤差 {e2:.1}px）")),
+        (t_c1_ws, format!("C1 鯨鯊平衝直咬（誤差 {e3:.1}px）")),
+        (t_c2, "C2 無跳躍＋側傾展齒撲咬".to_string()),
+    ];
+    for (ci, (tile, cap)) in r3_tiles.iter().enumerate() {
+        let tx = 12 + ci as i32 * tw as i32;
+        sheet.draw_pixmap(tx - 40, ry2 as i32 - 22, tile.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
+        draw_text(&mut sheet, cap, tx, ry2 as i32 + th as i32 - 26, tw as i32, 18, 11, true, Align::Center, (66, 74, 88, 255), FontFamily::JhengHei);
+    }
+
+    sheet
+        .save_png(out_dir().join("v063_shark_demo_choices.png"))
         .unwrap();
 }

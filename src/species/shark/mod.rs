@@ -75,6 +75,9 @@ pub enum SharkState {
     Idle,
     /// Actively swimming toward the cursor with S-wave propulsion & banking turns.
     Swim,
+    /// High-speed cursor sprint (2x Cat run speed criteria: > 1040 enter, > 820 stay):
+    /// shark dives beneath the waterline so only its fast-slicing dorsal fin & tail tip show!
+    FastSwim,
     /// High-speed upward hydro-lunge or dramatic *Jaws* vertical breach chomp on click!
     Bite {
         timer: f32,
@@ -82,6 +85,7 @@ pub enum SharkState {
         side: PawSide,
         start_pos: Vec2,
         bite_pos: Vec2,
+        aim_yaw: f32,
         style: BiteStyle,
     },
     /// Smooth 360° longitudinal barrel roll (`rotate_x`) triggered by mouse wheel.
@@ -122,11 +126,14 @@ pub struct SharkRigPose {
     /// Hammerhead cephalofoil chain `[tip_l, mid_l, center, mid_r, tip_r]` with radii.
     pub hammer: Option<([Vec3; 5], [f32; 5])>,
 
-    /// 8-node spine from snout tip (`0`) through head (`1`), chest (`2`), dorsal (`3`),
+    /// 8-node landmark spine from snout tip (`0`) through head (`1`), chest (`2`), dorsal (`3`),
     /// hind torso (`4`), pelvic (`5`), peduncle (`6`), to caudal base (`7`).
     pub spine: [Vec3; 8],
     pub spine_radii: [f32; 8],
-    /// Local lateral S-wave offset at each spine node (for tests & shading).
+    /// 15-joint high-articulation flexible spine (8 landmarks + 7 intermediate joints) for silky curved turns.
+    pub spine_smooth: [Vec3; 15],
+    pub spine_smooth_radii: [f32; 15],
+    /// Local lateral S-wave offset at each landmark spine node (for tests & shading).
     pub spine_wave_z: [f32; 8],
 
     /// Iconic curved triangular dorsal fin: `[front_base, mid_front, swept_tip, mid_back, back_base]`.
@@ -172,8 +179,10 @@ pub struct SharkRigPose {
     /// Cheek blush intensity (`0.0..=1.0`).
     pub blush: f32,
 
-    /// Submergence factor for dorsal-fin circling idle (`0.0` full shark .. `1.0` dorsal + tail tip cruising).
+    /// Submergence factor for dorsal-fin circling idle / fast-swim (`0.0` full shark .. `1.0` dorsal + tail tip).
     pub submerge: f32,
+    /// True when sprinting in `FastSwim` (drives livelier dynamic idle-style splash & deeper turn flex).
+    pub is_fast_swim: bool,
     /// World-space waterline height when submerged (`y` plane sliced by dorsal fin).
     pub water_y: f32,
     /// World-space center of the concentric water ripples.

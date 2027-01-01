@@ -256,7 +256,9 @@ impl SparrowController {
         self.idle_timer = 0.0;
         self.wake_accum = 0.0;
         self.pending_pecks = 0;
-        self.pending_sound = Some(SoundCue::Chirp);
+        if loud {
+            self.pending_sound = Some(SoundCue::BirdChirp(self.variant));
+        }
         self.state = SparrowState::Chirp {
             timer: 0.0,
             duration: if loud { 1.05 } else { 0.85 },

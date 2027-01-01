@@ -81,9 +81,17 @@ fn sparrow_trait_object_safety_and_behaviors() {
         "Sparrow cursor dot drew too few pixels"
     );
 
-    // Volume key triggers Chirp + SoundCue::Chirp
+    // Volume key triggers Chirp + exclusive SoundCue::BirdChirp (only when unmuted/loud, matching cats!)
+    pet.on_volume_key(false);
+    assert_eq!(pet.take_sound_cue(), None);
     pet.on_volume_key(true);
-    assert_eq!(pet.take_sound_cue(), Some(SoundCue::Chirp));
+    assert_eq!(
+        pet.take_sound_cue(),
+        Some(SoundCue::BirdChirp(SparrowVariant::TreeSparrow))
+    );
+    // Clicking/pecking must emit PawTap, never BirdChirp (so desktop clicks don't spam chirps!)
+    pet.on_click(PawSide::Left);
+    assert_eq!(pet.take_sound_cue(), Some(SoundCue::PawTap));
     pet.update(0.12);
 
     // Loading state

@@ -5714,6 +5714,7 @@ fn render_v059_jaws_bite_demo() {
                 side: PawSide::Left,
                 start_pos: start,
                 bite_pos: start.add(Vec2::new(40.0, 8.0)),
+                aim_yaw: 0.28,
                 style: *style,
             };
             let pose = sh.evaluate_pose();
@@ -5725,4 +5726,132 @@ fn render_v059_jaws_bite_demo() {
         }
     }
     sheet.save_png(out_dir().join("v059_jaws_bite_demo.png")).unwrap();
+}
+
+/// Visual Verification Showcase for v0.6.0 Shark Physics & Visual Fixes (#2, #3, #4, #6, #7, #9)!
+#[test]
+#[ignore = "visual snapshot/demo generator; run with --ignored"]
+fn render_v060_shark_fixes_showcase() {
+    use crate::species::shark::{render_shark, BiteStyle, SharkController, SharkState};
+    use crate::species::{CompanionSpecies, PawSide};
+    use crate::ui::text::{draw_text, Align, FontFamily};
+
+    let start = Vec2::new(500.0, 500.0);
+    let tw = 260u32;
+    let th = 228u32;
+    let w = tw * 3 + 24;
+    let h = 68 + th * 4 + 16;
+    let mut sheet = Pixmap::new(w, h).unwrap();
+    sheet.fill(Color::from_rgba8(244, 247, 252, 255));
+    draw_text(
+        &mut sheet,
+        "v0.6.0 鯊魚動態與視覺修復實機驗收：柔韌轉彎 · 頭→身→尾滾轉 · 貓咪金星貫穿撲咬 · 無白V對齊水花 · 鯨鯊側視鰭",
+        0, 14, w as i32, 28, 12, true, Align::Center, (22, 36, 54, 255), FontFamily::JhengHei,
+    );
+
+    let draw_row_bg = |s: &mut Pixmap, ry: u32, title: &str| {
+        let mut p = Paint::default();
+        p.set_color(Color::WHITE);
+        s.fill_rect(
+            tiny_skia::Rect::from_xywh(12.0, ry as f32 + 4.0, (w - 24) as f32, (th - 8) as f32).unwrap(),
+            &p, Transform::identity(), None,
+        );
+        draw_text(s, title, 22, ry as i32 + 10, (w - 44) as i32, 20, 11, true, Align::Left, (28, 52, 82, 255), FontFamily::JhengHei);
+    };
+
+    // Row 1: Flexible Articulated Shark Turning (#2)
+    let ry0 = 68u32;
+    draw_row_bg(&mut sheet, ry0, "Row 1 (#2)：柔韌 C 形急轉彎（頭主動帶轉、中段拱弧、尾部大弧度甩尾）");
+    for (ci, &(bend, yaw, cap)) in [(-1.20_f32, 0.25_f32, "向左急轉彎"), (0.0, 0.12, "直線巡航對照"), (1.20, 0.25, "向右急轉彎")].iter().enumerate() {
+        let mut sh = SharkController::new(start);
+        sh.set_variant(SharkVariant::Classic);
+        sh.set_scale(SCALE_LARGE * 0.90);
+        sh.yaw = yaw;
+        sh.turn_bend = bend;
+        sh.speed_norm = 0.85;
+        let pose = sh.evaluate_pose();
+        let mut tile = Pixmap::new(280, 228).unwrap();
+        render_shark(&mut tile, &pose, sh.scale, false);
+        let tx = 12 + ci as i32 * tw as i32;
+        sheet.draw_pixmap(tx - 10, ry0 as i32 + 4, tile.as_ref(), &tiny_skia::PixmapPaint::default(), Transform::identity(), None);
+        draw_text(&mut sheet, cap, tx, ry0 as i32 + th as i32 - 22, tw as i32, 18, 11, true, Align::Center, (76, 80, 92, 255), FontFamily::JhengHei);
+    }
+
+    // Row 2: Progressive Head -> Body -> Tail Corkscrew Barrel Roll (#6)
+    let ry1 = 68 + th;
+    draw_row_bg(&mut sheet, ry1, "Row 2 (#6)：滾輪頭→身→尾波浪螺旋滾轉（非僵硬旋轉長條！）");
+    for (ci, &(turns, cap)) in [(0.22_f32, "1. 頭部先轉、尾仍直立"), (0.48, "2. 軀幹螺旋反轉"), (0.78, "3. 頭已回正、尾最後甩回")].iter().enumerate() {
+        let mut sh = SharkController::new(start);
+        sh.set_variant(SharkVariant::Classic);
+        sh.set_scale(SCALE_LARGE * 0.90);
+        sh.yaw = 0.22;
+        sh.state = SharkState::BarrelRoll { turns, target_turns: 1.0, speed: 1.8 };
+        let pose = sh.evaluate_pose();
+        let mut tile = Pixmap::new(280, 228).unwrap();
+        render_shark(&mut tile, &pose, sh.scale, false);
+        let tx = 12 + ci as i32 * tw as i32;
+        sheet.draw_pixmap(tx - 10, ry1 as i32 + 4, tile.as_ref(), &tiny_skia::PixmapPaint::default(), Transform::identity(), None);
+        draw_text(&mut sheet, cap, tx, ry1 as i32 + th as i32 - 22, tw as i32, 18, 11, true, Align::Center, (76, 80, 92, 255), FontFamily::JhengHei);
+    }
+
+    // Row 3: Bite Cat Golden Impact FX (#4) + No-White-V Dorsal Cruise & Tail Puddle Alignment (#3 & #9)
+    let ry2 = 68 + th * 2;
+    draw_row_bg(&mut sheet, ry2, "Row 3 (#3, #4, #9)：貓咪金色咬合星芒（左） · 去白V水花與精準對齊尾尖水窪（中／右）");
+    {
+        // Col 0: Cat golden burst on bite snap
+        let mut sh = SharkController::new(start);
+        sh.set_variant(SharkVariant::Classic);
+        sh.set_scale(SCALE_LARGE * 0.90);
+        sh.yaw = 0.16;
+        sh.state = SharkState::Bite {
+            timer: 0.66 * 0.56,
+            duration: 0.66,
+            side: PawSide::Left,
+            start_pos: start,
+            bite_pos: start.add(Vec2::new(40.0, 6.0)),
+            aim_yaw: 0.16,
+            style: BiteStyle::UpwardLunge,
+        };
+        let pose = sh.evaluate_pose();
+        let mut tile = Pixmap::new(280, 228).unwrap();
+        render_shark(&mut tile, &pose, sh.scale, false);
+        sheet.draw_pixmap(2, ry2 as i32 + 4, tile.as_ref(), &tiny_skia::PixmapPaint::default(), Transform::identity(), None);
+        draw_text(&mut sheet, "貓咪金色咬合星芒", 12, ry2 as i32 + th as i32 - 22, tw as i32, 18, 11, true, Align::Center, (76, 80, 92, 255), FontFamily::JhengHei);
+    }
+    for (ci, &(var, yaw, cap)) in [(SharkVariant::Classic, 0.10_f32, "藍鯊巡航（無白V＋對齊尾窪）"), (SharkVariant::Hammerhead, 0.42, "雙髻鯊巡航（精準水面切點）")].iter().enumerate() {
+        let mut sh = SharkController::new(start);
+        sh.set_variant(var);
+        sh.set_scale(SCALE_LARGE * 0.90);
+        sh.pos = start;
+        sh.cursor = start;
+        sh.state = SharkState::DorsalCruise;
+        sh.submerge_blend = 1.0;
+        sh.yaw = yaw;
+        sh.cruise_angle = yaw - std::f32::consts::FRAC_PI_2;
+        for _ in 0..40 { sh.update(0.016); }
+        let pose = sh.evaluate_pose();
+        let mut tile = Pixmap::new(280, 228).unwrap();
+        render_shark(&mut tile, &pose, sh.scale, false);
+        let tx = 12 + (ci as i32 + 1) * tw as i32;
+        sheet.draw_pixmap(tx - 10, ry2 as i32 + 4, tile.as_ref(), &tiny_skia::PixmapPaint::default(), Transform::identity(), None);
+        draw_text(&mut sheet, cap, tx, ry2 as i32 + th as i32 - 22, tw as i32, 18, 11, true, Align::Center, (76, 80, 92, 255), FontFamily::JhengHei);
+    }
+
+    // Row 4: Whale Shark Left / Right / 3/4 Views (#7: No Far-Side Fin Poking Out!)
+    let ry3 = 68 + th * 3;
+    draw_row_bg(&mut sheet, ry3, "Row 4 (#7)：鯨鯊左右側面與 3/4 視角（左側視角不再透出右側胸鰭與白點！）");
+    for (ci, &(yaw, cap)) in [(0.02_f32, "左側視角（朝右游）"), (std::f32::consts::PI - 0.02, "右側視角（朝左游）"), (0.55, "3/4 立體視角")].iter().enumerate() {
+        let mut sh = SharkController::new(start);
+        sh.set_variant(SharkVariant::WhaleShark);
+        sh.set_scale(SCALE_LARGE * 0.72);
+        sh.yaw = yaw;
+        let pose = sh.evaluate_pose();
+        let mut tile = Pixmap::new(280, 228).unwrap();
+        render_shark(&mut tile, &pose, sh.scale, false);
+        let tx = 12 + ci as i32 * tw as i32;
+        sheet.draw_pixmap(tx - 10, ry3 as i32 + 4, tile.as_ref(), &tiny_skia::PixmapPaint::default(), Transform::identity(), None);
+        draw_text(&mut sheet, cap, tx, ry3 as i32 + th as i32 - 22, tw as i32, 18, 11, true, Align::Center, (76, 80, 92, 255), FontFamily::JhengHei);
+    }
+
+    sheet.save_png(out_dir().join("v060_shark_fixes_showcase.png")).unwrap();
 }
